@@ -1494,8 +1494,19 @@ describe('MusubiReader UI smoke tests', () => {
       );
 
       expect(capturedSignal?.aborted).toBe(false);
+      // Light tap fires immediately onPressIn (touch-down) without waiting for long press / touch-up
+      let pressInHandler: (() => void) | null = null;
+      let pressInFiber = cancelBtn.unstable_fiber;
+      while (pressInFiber) {
+        if (typeof pressInFiber.memoizedProps?.onPressIn === 'function') {
+          pressInHandler = pressInFiber.memoizedProps.onPressIn as () => void;
+          break;
+        }
+        pressInFiber = pressInFiber.return;
+      }
+      expect(pressInHandler).not.toBeNull();
       await act(async () => {
-        pressNode(cancelBtn);
+        pressInHandler!();
       });
       expect(capturedSignal?.aborted).toBe(true);
       expect(
