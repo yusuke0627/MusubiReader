@@ -1459,9 +1459,43 @@ describe('MusubiReader UI smoke tests', () => {
       expect(rcElement.props.refreshing).toBe(false);
 
       // Tapping cancel aborts the in-flight signal and restores the Wi-Fi DL split button immediately
+      const cancelBtn = findByTestId(
+        root.container,
+        'home-prefetch-cancel-button'
+      );
+      expect(cancelBtn.props.hitSlop).toEqual({
+        top: 10,
+        bottom: 10,
+        left: 10,
+        right: 10,
+      });
+      let pressableStyleFn:
+        | ((state: { pressed: boolean }) => unknown[])
+        | null = null;
+      let fiber = cancelBtn.unstable_fiber;
+      while (fiber) {
+        if (typeof fiber.memoizedProps?.style === 'function') {
+          pressableStyleFn = fiber.memoizedProps.style as (state: {
+            pressed: boolean;
+          }) => unknown[];
+          break;
+        }
+        fiber = fiber.return;
+      }
+      expect(pressableStyleFn).not.toBeNull();
+      const pressedStyles = pressableStyleFn!({ pressed: true });
+      expect(pressedStyles).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            opacity: 0.78,
+            transform: [{ scale: 0.96 }],
+          }),
+        ])
+      );
+
       expect(capturedSignal?.aborted).toBe(false);
       await act(async () => {
-        pressNode(findByTestId(root.container, 'home-prefetch-cancel-button'));
+        pressNode(cancelBtn);
       });
       expect(capturedSignal?.aborted).toBe(true);
       expect(
