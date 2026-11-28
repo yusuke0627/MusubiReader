@@ -404,13 +404,17 @@ export default function HomeScreen() {
             testID="home-prefetch-cancel-button"
             accessibilityRole="button"
             accessibilityLabel="取得をキャンセル"
+            hitSlop={{ top: 10, bottom: 10, left: 10, right: 10 }}
+            pressRetentionOffset={{ top: 16, bottom: 16, left: 16, right: 16 }}
+            onPressIn={cancelSyncAndPrefetch}
             onPress={cancelSyncAndPrefetch}
-            style={[
+            style={({ pressed }) => [
               styles.cancelActiveBtn,
               {
                 backgroundColor: colors.dangerSoft,
                 borderColor: colors.danger,
               },
+              pressed && styles.cancelActiveBtnPressed,
             ]}
           >
             <ActivityIndicator size="small" color={colors.danger} />
@@ -706,6 +710,10 @@ const styles = StyleSheet.create({
     paddingVertical: 7,
     borderRadius: 9,
     borderWidth: StyleSheet.hairlineWidth,
+  },
+  cancelActiveBtnPressed: {
+    opacity: 0.78,
+    transform: [{ scale: 0.96 }],
   },
   cancelActiveBtnText: {
     fontSize: 12,

@@ -333,6 +333,14 @@ async function fetchAndParseFeed(
     }
 
     const buffer = await response.arrayBuffer();
+    if (signal?.aborted) {
+      return { ok: false, feed, items: [] };
+    }
+    // Yield to the event loop before synchronous XML parsing so touch/cancel events stay responsive.
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    if (signal?.aborted) {
+      return { ok: false, feed, items: [] };
+    }
     const contentType = response.headers.get('content-type') ?? undefined;
     const items = parseFeedBytes(new Uint8Array(buffer), contentType);
     return { ok: true, feed, items };
@@ -473,6 +481,15 @@ export async function syncAllFeeds(
         isPrefetched: existing?.isPrefetched ?? false,
       });
     }
+  }
+
+  if (deps.signal?.aborted) {
+    return {
+      fetchedFeeds,
+      failedFeeds,
+      newArticles: 0,
+      newKeywordMatches: [],
+    };
   }
 
   const allFetchedArticles = Array.from(dedupedById.values());
