@@ -1752,4 +1752,124 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
     close();
   });
+
+  test('HomeScreen filters articles by title or site name and supports clearing search', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+    await catalogRepo.getEffectiveCatalog();
+
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'search-1',
+        siteName: 'ハムスター速報',
+        title: 'Switch 2 の最新リーク情報まとめ',
+      }),
+      makeSampleArticle({
+        id: 'search-2',
+        siteName: '痛いニュース',
+        title: 'ラーメン二郎の新店舗がオープン',
+      }),
+    ]);
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 0,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <HomeScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    // Filter by title (case-insensitive)
+    await act(async () => {
+      findByTestId(root.container, 'home-search-input').props.onChangeText(
+        'switch'
+      );
+    });
+    expect(extractAllText(root.container)).toContain(
+      'Switch 2 の最新リーク情報まとめ'
+    );
+    expect(extractAllText(root.container)).not.toContain(
+      'ラーメン二郎の新店舗がオープン'
+    );
+
+    // Filter by site name
+    await act(async () => {
+      findByTestId(root.container, 'home-search-input').props.onChangeText(
+        '痛いニュース'
+      );
+    });
+    expect(extractAllText(root.container)).not.toContain(
+      'Switch 2 の最新リーク情報まとめ'
+    );
+    expect(extractAllText(root.container)).toContain(
+      'ラーメン二郎の新店舗がオープン'
+    );
+
+    // Non-matching query shows empty state and clear button restores all articles
+    await act(async () => {
+      findByTestId(root.container, 'home-search-input').props.onChangeText(
+        '存在しないキーワード'
+      );
+    });
+    expect(extractAllText(root.container)).toContain(
+      '「存在しないキーワード」に一致する記事がありません'
+    );
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-search-empty-clear-button'));
+    });
+    expect(extractAllText(root.container)).toContain(
+      'Switch 2 の最新リーク情報まとめ'
+    );
+    expect(extractAllText(root.container)).toContain(
+      'ラーメン二郎の新店舗がオープン'
+    );
+
+    // Inline clear button also resets search query
+    await act(async () => {
+      findByTestId(root.container, 'home-search-input').props.onChangeText(
+        'ラーメン'
+      );
+    });
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-search-clear-button'));
+    });
+    expect(extractAllText(root.container)).toContain(
+      'Switch 2 の最新リーク情報まとめ'
+    );
+
+    await act(async () => {
+      root.unmount();
+    });
+    await flushEffects();
+    close();
+  });
 });
