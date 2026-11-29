@@ -62,12 +62,14 @@ export function ArticleRow({
 
   return (
     <View
+      testID={`article-card-${article.id}`}
       style={[
         styles.card,
         {
           backgroundColor: colors.surface,
           borderColor: colors.border,
         },
+        article.isRead && styles.cardRead,
       ]}
     >
       <Pressable
@@ -87,6 +89,19 @@ export function ArticleRow({
             {article.siteName} ・ {relativeTime}
           </Text>
           <View style={styles.badgesRow}>
+            {article.isRead ? (
+              <View
+                testID={`article-read-badge-${article.id}`}
+                style={[
+                  styles.badge,
+                  { backgroundColor: colors.surfaceSecondary },
+                ]}
+              >
+                <Text style={[styles.badgeText, { color: colors.textMuted }]}>
+                  既読
+                </Text>
+              </View>
+            ) : null}
             {article.isPrefetched ? (
               <View
                 testID={`article-prefetched-badge-${article.id}`}
@@ -303,6 +318,9 @@ const styles = StyleSheet.create({
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',
+  },
+  cardRead: {
+    opacity: 0.68,
   },
   mainArea: {
     paddingHorizontal: 14,
