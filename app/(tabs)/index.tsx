@@ -107,6 +107,7 @@ export default function HomeScreen() {
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [isCountPickerOpen, setIsCountPickerOpen] = useState(false);
   const [downloadedOnly, setDownloadedOnly] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [hideDuplicates, setHideDuplicates] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState<number>(HOME_PAGE_SIZE);
@@ -154,12 +155,20 @@ export default function HomeScreen() {
     [articles, cachedIdSet]
   );
 
+  const unreadInTabCount = useMemo(
+    () =>
+      articles.filter(
+        (article) => !article.isRead && !sessionReadIds.has(article.id)
+      ).length,
+    [articles, sessionReadIds]
+  );
+
   const normalizedSearchQuery = useMemo(
     () => searchQuery.trim().toLowerCase(),
     [searchQuery]
   );
 
-  const { displayedArticles, hiddenDuplicateCount } = useMemo(() => {
+  const { baseDisplayedArticles, hiddenDuplicateCount } = useMemo(() => {
     const filtered = articles.filter((article) => {
       if (
         downloadedOnly &&
@@ -178,13 +187,13 @@ export default function HomeScreen() {
     });
 
     if (!hideDuplicates) {
-      return { displayedArticles: filtered, hiddenDuplicateCount: 0 };
+      return { baseDisplayedArticles: filtered, hiddenDuplicateCount: 0 };
     }
     const doneDedupe = perfSpan('Home.dedupe', `in=${filtered.length}`);
     const deduped = dedupeArticles(filtered, { cachedIds: cachedIdSet });
     doneDedupe(`out=${deduped.articles.length} hidden=${deduped.hiddenCount}`);
     return {
-      displayedArticles: deduped.articles,
+      baseDisplayedArticles: deduped.articles,
       hiddenDuplicateCount: deduped.hiddenCount,
     };
   }, [
@@ -195,12 +204,25 @@ export default function HomeScreen() {
     normalizedSearchQuery,
   ]);
 
+  const displayedArticles = useMemo(() => {
+    if (!unreadOnly) {
+      return baseDisplayedArticles;
+    }
+    return baseDisplayedArticles.filter(
+      (article) => !article.isRead && !sessionReadIds.has(article.id)
+    );
+  }, [baseDisplayedArticles, unreadOnly, sessionReadIds]);
+
   const handleToggleDownloadedOnly = useCallback(() => {
     setDownloadedOnly((prev) => {
       const next = !prev;
       manualFilterOverrideRef.current = next;
       return next;
     });
+  }, []);
+
+  const handleToggleUnreadOnly = useCallback(() => {
+    setUnreadOnly((prev) => !prev);
   }, []);
 
   const handleToggleHideDuplicates = useCallback(() => {
@@ -213,6 +235,7 @@ export default function HomeScreen() {
     selectedPackId,
     selectedCategory,
     downloadedOnly,
+    unreadOnly,
     hideDuplicates,
     normalizedSearchQuery,
   ]);
@@ -235,10 +258,10 @@ export default function HomeScreen() {
         : prev
     );
   }, [displayedArticles.length]);
-
   const handleShowAllArticles = useCallback(() => {
     manualFilterOverrideRef.current = false;
     setDownloadedOnly(false);
+    setUnreadOnly(false);
   }, []);
 
   const handlePullRefresh = useCallback(async () => {
@@ -436,14 +459,30 @@ export default function HomeScreen() {
       );
     }
 
-    if (downloadedOnly && articles.length > 0 && displayedArticles.length === 0) {
+    if (
+      (downloadedOnly || unreadOnly) &&
+      articles.length > 0 &&
+      displayedArticles.length === 0
+    ) {
+      const emptyTitle =
+        unreadOnly && !downloadedOnly
+          ? 'このタブに未読記事がありません'
+          : downloadedOnly && unreadOnly
+            ? '条件に一致する記事がありません'
+            : 'このタブにダウンロード済み記事がありません';
+      const emptyMessage =
+        unreadOnly && !downloadedOnly
+          ? 'すべての記事を読み終えました。すべて表示に戻すと既読記事も確認できます。'
+          : downloadedOnly && unreadOnly
+            ? '未読かつダウンロード済みの記事がありません。フィルターを解除して確認できます。'
+            : 'Wi-Fi接続時に「Wi-Fiダウンロード」を実行するか、すべての記事を表示してください。';
       return (
         <View style={styles.emptyContainer}>
           <Text style={[styles.emptyTitle, { color: colors.text }]}>
-            このタブにダウンロード済み記事がありません
+            {emptyTitle}
           </Text>
           <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-            Wi-Fi接続時に「Wi-Fiダウンロード」を実行するか、すべての記事を表示してください。
+            {emptyMessage}
           </Text>
           <Pressable
             testID="home-show-all-articles-button"
@@ -504,6 +543,35 @@ export default function HomeScreen() {
           style={styles.filterChipsScroll}
           contentContainerStyle={styles.filterChipsRow}
         >
+          <Pressable
+            testID="home-unread-filter-button"
+            accessibilityRole="button"
+            accessibilityState={{ selected: unreadOnly }}
+            onPress={handleToggleUnreadOnly}
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor: unreadOnly
+                  ? colors.accentSoft
+                  : colors.surfaceSecondary,
+                borderColor: unreadOnly ? colors.accent : colors.border,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.filterChipText,
+                {
+                  color: unreadOnly ? colors.accentText : colors.textSecondary,
+                },
+              ]}
+            >
+              {unreadOnly
+                ? `✓ 未読のみ (${unreadInTabCount})`
+                : `未読のみ (${unreadInTabCount})`}
+            </Text>
+          </Pressable>
           <Pressable
             testID="home-dedupe-filter-button"
             accessibilityRole="button"
