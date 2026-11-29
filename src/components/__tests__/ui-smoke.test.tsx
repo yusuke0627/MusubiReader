@@ -1872,4 +1872,97 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
     close();
   });
+
+  test('HomeScreen dims read articles with a 既読 badge and filters unread-only articles', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+    await catalogRepo.getEffectiveCatalog();
+
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'read-1',
+        title: 'もう読み終わった既読記事',
+        isRead: true,
+      }),
+      makeSampleArticle({
+        id: 'unread-1',
+        title: 'これから読む未読記事',
+        isRead: false,
+      }),
+    ]);
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 0,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <HomeScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    // Both articles shown initially; read article has 既読 badge & dimmed card opacity
+    expect(extractAllText(root.container)).toContain('もう読み終わった既読記事');
+    expect(extractAllText(root.container)).toContain('これから読む未読記事');
+    expect(
+      extractAllText(findByTestId(root.container, 'article-read-badge-read-1'))
+    ).toBe('既読');
+    expect(
+      queryByTestId(root.container, 'article-read-badge-unread-1')
+    ).toBeNull();
+    const readCard = findByTestId(root.container, 'article-card-read-1');
+    expect(readCard.props.style).toEqual(
+      expect.arrayContaining([expect.objectContaining({ opacity: 0.68 })])
+    );
+
+    // Toggle 未読のみ (1) -> hides read article, keeps unread article
+    const unreadBtn = findByTestId(root.container, 'home-unread-filter-button');
+    expect(extractAllText(unreadBtn)).toContain('未読のみ (1)');
+    await act(async () => {
+      pressNode(unreadBtn);
+    });
+    expect(extractAllText(root.container)).not.toContain(
+      'もう読み終わった既読記事'
+    );
+    expect(extractAllText(root.container)).toContain('これから読む未読記事');
+
+    // Toggle off -> restores read article
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-unread-filter-button'));
+    });
+    expect(extractAllText(root.container)).toContain('もう読み終わった既読記事');
+
+    await act(async () => {
+      root.unmount();
+    });
+    await flushEffects();
+    close();
+  });
 });

@@ -6,6 +6,7 @@ import {
   Modal,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -84,6 +85,7 @@ export default function HomeScreen() {
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [isCountPickerOpen, setIsCountPickerOpen] = useState(false);
   const [downloadedOnly, setDownloadedOnly] = useState(false);
+  const [unreadOnly, setUnreadOnly] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const manualFilterOverrideRef = useRef<boolean | null>(null);
   const lastNetworkTypeRef = useRef<string | undefined>(undefined);
@@ -129,6 +131,11 @@ export default function HomeScreen() {
     [articles, cachedIdSet]
   );
 
+  const unreadInTabCount = useMemo(
+    () => articles.filter((article) => !article.isRead).length,
+    [articles]
+  );
+
   const normalizedSearchQuery = useMemo(
     () => searchQuery.trim().toLowerCase(),
     [searchQuery]
@@ -144,6 +151,9 @@ export default function HomeScreen() {
         ) {
           return false;
         }
+        if (unreadOnly && article.isRead) {
+          return false;
+        }
         if (normalizedSearchQuery) {
           const haystack = `${article.title} ${article.siteName} ${article.category}`.toLowerCase();
           if (!haystack.includes(normalizedSearchQuery)) {
@@ -152,7 +162,7 @@ export default function HomeScreen() {
         }
         return true;
       }),
-    [articles, downloadedOnly, cachedIdSet, normalizedSearchQuery]
+    [articles, downloadedOnly, unreadOnly, cachedIdSet, normalizedSearchQuery]
   );
 
   const handleToggleDownloadedOnly = useCallback(() => {
@@ -163,9 +173,14 @@ export default function HomeScreen() {
     });
   }, []);
 
+  const handleToggleUnreadOnly = useCallback(() => {
+    setUnreadOnly((prev) => !prev);
+  }, []);
+
   const handleShowAllArticles = useCallback(() => {
     manualFilterOverrideRef.current = false;
     setDownloadedOnly(false);
+    setUnreadOnly(false);
   }, []);
 
   const handlePullRefresh = useCallback(async () => {
@@ -345,14 +360,30 @@ export default function HomeScreen() {
       );
     }
 
-    if (downloadedOnly && articles.length > 0 && displayedArticles.length === 0) {
+    if (
+      (downloadedOnly || unreadOnly) &&
+      articles.length > 0 &&
+      displayedArticles.length === 0
+    ) {
+      const emptyTitle =
+        unreadOnly && !downloadedOnly
+          ? 'このタブに未読記事がありません'
+          : downloadedOnly && unreadOnly
+            ? '条件に一致する記事がありません'
+            : 'このタブにダウンロード済み記事がありません';
+      const emptyMessage =
+        unreadOnly && !downloadedOnly
+          ? 'すべての記事を読み終えました。すべて表示に戻すと既読記事も確認できます。'
+          : downloadedOnly && unreadOnly
+            ? '未読かつダウンロード済みの記事がありません。フィルターを解除して確認できます。'
+            : 'Wi-Fi接続時に「Wi-Fiダウンロード」を実行するか、すべての記事を表示してください。';
       return (
         <View style={styles.emptyContainer}>
           <Text style={[styles.emptyTitle, { color: colors.text }]}>
-            このタブにダウンロード済み記事がありません
+            {emptyTitle}
           </Text>
           <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-            Wi-Fi接続時に「Wi-Fiダウンロード」を実行するか、すべての記事を表示してください。
+            {emptyMessage}
           </Text>
           <Pressable
             testID="home-show-all-articles-button"
@@ -407,40 +438,76 @@ export default function HomeScreen() {
           { backgroundColor: colors.surface, borderBottomColor: colors.border },
         ]}
       >
-        <Pressable
-          testID="home-downloaded-filter-button"
-          accessibilityRole="button"
-          accessibilityState={{ selected: downloadedOnly }}
-          onPress={handleToggleDownloadedOnly}
-          style={[
-            styles.filterChip,
-            {
-              backgroundColor: downloadedOnly
-                ? colors.badgeSuccessBg
-                : colors.surfaceSecondary,
-              borderColor: downloadedOnly
-                ? colors.badgeSuccessText
-                : colors.border,
-            },
-          ]}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.filterChipsScroll}
+          contentContainerStyle={styles.filterChipsRow}
         >
-          <Text
-            numberOfLines={1}
-            ellipsizeMode="tail"
+          <Pressable
+            testID="home-unread-filter-button"
+            accessibilityRole="button"
+            accessibilityState={{ selected: unreadOnly }}
+            onPress={handleToggleUnreadOnly}
             style={[
-              styles.filterChipText,
+              styles.filterChip,
               {
-                color: downloadedOnly
-                  ? colors.badgeSuccessText
-                  : colors.textSecondary,
+                backgroundColor: unreadOnly
+                  ? colors.accentSoft
+                  : colors.surfaceSecondary,
+                borderColor: unreadOnly ? colors.accent : colors.border,
               },
             ]}
           >
-            {downloadedOnly
-              ? `✓ ダウンロード済みのみ (${downloadedInTabCount})`
-              : `ダウンロード済みのみ (${downloadedInTabCount})`}
-          </Text>
-        </Pressable>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.filterChipText,
+                {
+                  color: unreadOnly ? colors.accentText : colors.textSecondary,
+                },
+              ]}
+            >
+              {unreadOnly
+                ? `✓ 未読のみ (${unreadInTabCount})`
+                : `未読のみ (${unreadInTabCount})`}
+            </Text>
+          </Pressable>
+          <Pressable
+            testID="home-downloaded-filter-button"
+            accessibilityRole="button"
+            accessibilityState={{ selected: downloadedOnly }}
+            onPress={handleToggleDownloadedOnly}
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor: downloadedOnly
+                  ? colors.badgeSuccessBg
+                  : colors.surfaceSecondary,
+                borderColor: downloadedOnly
+                  ? colors.badgeSuccessText
+                  : colors.border,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[
+                styles.filterChipText,
+                {
+                  color: downloadedOnly
+                    ? colors.badgeSuccessText
+                    : colors.textSecondary,
+                },
+              ]}
+            >
+              {downloadedOnly
+                ? `✓ ダウンロード済みのみ (${downloadedInTabCount})`
+                : `ダウンロード済みのみ (${downloadedInTabCount})`}
+            </Text>
+          </Pressable>
+        </ScrollView>
         {isSyncing || isPrefetching ? (
           <Pressable
             testID="home-prefetch-cancel-button"
@@ -739,8 +806,18 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  filterChipsScroll: {
+    flex: 1,
+    minWidth: 0,
+  },
+  filterChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 4,
+  },
   filterChip: {
-    flexShrink: 1,
+    flexShrink: 0,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
