@@ -1,5 +1,6 @@
 import ExpoModulesCore
 import Foundation
+import NaturalLanguage
 import SwiftUI
 import UIKit
 import WebKit
@@ -156,6 +157,13 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     super.willMove(toWindow: newWindow)
     if newWindow == nil {
       stopAutoScrollLoop()
+      if let host = translationHostController {
+        host.willMove(toParent: nil)
+        host.view.removeFromSuperview()
+        host.removeFromParent()
+        translationHostController = nil
+        translationBridgeBox = nil
+      }
     } else if autoScrollEnabled {
       startAutoScrollLoopIfNeeded()
     }
@@ -882,20 +890,57 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   }
 
   #if canImport(Translation)
+  private func findParentViewController() -> UIViewController? {
+    var responder: UIResponder? = self.next
+    while let current = responder {
+      if let vc = current as? UIViewController {
+        return vc
+      }
+      responder = current.next
+    }
+    return window?.rootViewController
+  }
+
+  private func detectSourceLanguage(from texts: [String]) -> Locale.Language {
+    let sample = texts.prefix(6).joined(separator: "\n")
+    let recognizer = NLLanguageRecognizer()
+    recognizer.processString(sample)
+    if let dominant = recognizer.dominantLanguage, dominant != .japanese, dominant != .undetermined {
+      return Locale.Language(identifier: dominant.rawValue)
+    }
+    return Locale.Language(identifier: "en")
+  }
+
   @available(iOS 18.0, *)
-  private func ensureTranslationBridge() -> MusubiTranslationBridgeModel {
-    if let existing = translationBridgeBox as? MusubiTranslationBridgeModel {
-      return existing
+  private func ensureTranslationBridge() -> (model: MusubiTranslationBridgeModel, newlyCreated: Bool) {
+    if let existing = translationBridgeBox as? MusubiTranslationBridgeModel,
+       let host = translationHostController {
+      if host.parent == nil, let parentVC = findParentViewController() {
+        parentVC.addChild(host)
+        if host.view.superview == nil {
+          addSubview(host.view)
+        }
+        host.didMove(toParent: parentVC)
+      }
+      return (existing, false)
     }
     let model = MusubiTranslationBridgeModel()
     let host = UIHostingController(rootView: MusubiTranslationHostView(model: model))
     host.view.backgroundColor = .clear
     host.view.isUserInteractionEnabled = false
     host.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
-    addSubview(host.view)
+
+    if let parentVC = findParentViewController() {
+      parentVC.addChild(host)
+      addSubview(host.view)
+      host.didMove(toParent: parentVC)
+    } else {
+      addSubview(host.view)
+    }
+
     translationHostController = host
     translationBridgeBox = model
-    return model
+    return (model, true)
   }
 
   @available(iOS 18.0, *)
@@ -943,6 +988,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
           return
         }
 
+        let sourceLang = self.detectSourceLanguage(from: rawItems.compactMap { $0["text"] })
         let total = requests.count
         var translatedSoFar = 0
         self.onTranslationStateChange([
@@ -951,8 +997,16 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
           "totalCount": total,
         ])
 
-        let bridge = self.ensureTranslationBridge()
+        let (bridge, newlyCreated) = self.ensureTranslationBridge()
+        if newlyCreated {
+          // Give SwiftUI one layout pass to mount .translationTask before mutating configuration.
+          try? await Task.sleep(nanoseconds: 80_000_000)
+          guard self.translationGeneration == currentGen, self.bilingualTranslationEnabled else {
+            return
+          }
+        }
         bridge.start(
+          sourceLanguage: sourceLang,
           requests: requests,
           onTranslated: { [weak self] id, translatedText in
             guard let self, self.translationGeneration == currentGen, self.bilingualTranslationEnabled else {
@@ -1002,8 +1056,10 @@ private final class MusubiTranslationBridgeModel: ObservableObject {
   private var onTranslated: ((String, String) -> Void)?
   private var onFinished: ((String?) -> Void)?
   private var runGeneration: UInt64 = 0
+  private var lastSourceLanguage: Locale.Language?
 
   func start(
+    sourceLanguage: Locale.Language,
     requests: [TranslationSession.Request],
     onTranslated: @escaping (String, String) -> Void,
     onFinished: @escaping (String?) -> Void
@@ -1013,10 +1069,12 @@ private final class MusubiTranslationBridgeModel: ObservableObject {
     self.onTranslated = onTranslated
     self.onFinished = onFinished
 
-    if configuration == nil {
+    let targetLanguage = Locale.Language(identifier: "ja")
+    if configuration == nil || lastSourceLanguage != sourceLanguage {
+      lastSourceLanguage = sourceLanguage
       configuration = TranslationSession.Configuration(
-        source: nil,
-        target: Locale.Language(identifier: "ja")
+        source: sourceLanguage,
+        target: targetLanguage
       )
     } else {
       configuration?.invalidate()
