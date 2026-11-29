@@ -8,6 +8,7 @@ import {
   RefreshControl,
   StyleSheet,
   Text,
+  TextInput,
   View,
 } from 'react-native';
 import { ArticleRow } from '../../src/components/ArticleRow';
@@ -83,6 +84,7 @@ export default function HomeScreen() {
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [isCountPickerOpen, setIsCountPickerOpen] = useState(false);
   const [downloadedOnly, setDownloadedOnly] = useState(false);
+  const [searchQuery, setSearchQuery] = useState('');
   const manualFilterOverrideRef = useRef<boolean | null>(null);
   const lastNetworkTypeRef = useRef<string | undefined>(undefined);
 
@@ -127,15 +129,30 @@ export default function HomeScreen() {
     [articles, cachedIdSet]
   );
 
+  const normalizedSearchQuery = useMemo(
+    () => searchQuery.trim().toLowerCase(),
+    [searchQuery]
+  );
+
   const displayedArticles = useMemo(
     () =>
-      downloadedOnly
-        ? articles.filter(
-            (article) =>
-              Boolean(article.isPrefetched) || cachedIdSet.has(article.id)
-          )
-        : articles,
-    [articles, downloadedOnly, cachedIdSet]
+      articles.filter((article) => {
+        if (
+          downloadedOnly &&
+          !article.isPrefetched &&
+          !cachedIdSet.has(article.id)
+        ) {
+          return false;
+        }
+        if (normalizedSearchQuery) {
+          const haystack = `${article.title} ${article.siteName} ${article.category}`.toLowerCase();
+          if (!haystack.includes(normalizedSearchQuery)) {
+            return false;
+          }
+        }
+        return true;
+      }),
+    [articles, downloadedOnly, cachedIdSet, normalizedSearchQuery]
   );
 
   const handleToggleDownloadedOnly = useCallback(() => {
@@ -303,6 +320,31 @@ export default function HomeScreen() {
       );
     }
 
+    if (
+      normalizedSearchQuery.length > 0 &&
+      articles.length > 0 &&
+      displayedArticles.length === 0
+    ) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>
+            {`「${searchQuery.trim()}」に一致する記事がありません`}
+          </Text>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+            検索ワードを変えるか、検索をクリアしてください。
+          </Text>
+          <Pressable
+            testID="home-search-empty-clear-button"
+            accessibilityRole="button"
+            onPress={() => setSearchQuery('')}
+            style={[styles.refreshBtn, { backgroundColor: colors.accent }]}
+          >
+            <Text style={styles.refreshBtnText}>検索をクリア</Text>
+          </Pressable>
+        </View>
+      );
+    }
+
     if (downloadedOnly && articles.length > 0 && displayedArticles.length === 0) {
       return (
         <View style={styles.emptyContainer}>
@@ -465,6 +507,49 @@ export default function HomeScreen() {
         )}
       </View>
 
+      <View
+        style={[
+          styles.searchBarRow,
+          { backgroundColor: colors.surface, borderBottomColor: colors.border },
+        ]}
+      >
+        <View
+          style={[
+            styles.searchInputWrap,
+            {
+              backgroundColor: colors.surfaceSecondary,
+              borderColor: colors.border,
+            },
+          ]}
+        >
+          <TextInput
+            testID="home-search-input"
+            value={searchQuery}
+            onChangeText={setSearchQuery}
+            placeholder="タイトル・サイト名で検索"
+            placeholderTextColor={colors.textMuted}
+            returnKeyType="search"
+            autoCapitalize="none"
+            autoCorrect={false}
+            style={[styles.searchInput, { color: colors.text }]}
+          />
+          {searchQuery.length > 0 ? (
+            <Pressable
+              testID="home-search-clear-button"
+              accessibilityRole="button"
+              accessibilityLabel="検索をクリア"
+              hitSlop={8}
+              onPress={() => setSearchQuery('')}
+              style={styles.searchClearBtn}
+            >
+              <Text style={[styles.searchClearText, { color: colors.textMuted }]}>
+                ✕
+              </Text>
+            </Pressable>
+          ) : null}
+        </View>
+      </View>
+
       {isNonWifi && downloadedOnly ? (
         <View
           testID="home-cellular-filter-banner"
@@ -505,6 +590,7 @@ export default function HomeScreen() {
       <FlatList
         data={displayedArticles}
         keyExtractor={(item) => item.id}
+        keyboardShouldPersistTaps="handled"
         contentContainerStyle={
           displayedArticles.length === 0
             ? styles.emptyListContent
@@ -722,6 +808,32 @@ const styles = StyleSheet.create({
   prefetchBtnText: {
     color: '#FFFFFF',
     fontSize: 12,
+    fontWeight: '700',
+  },
+  searchBarRow: {
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  searchInputWrap: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    minHeight: 34,
+  },
+  searchInput: {
+    flex: 1,
+    fontSize: 13,
+    paddingVertical: 6,
+  },
+  searchClearBtn: {
+    paddingLeft: 8,
+    paddingVertical: 4,
+  },
+  searchClearText: {
+    fontSize: 13,
     fontWeight: '700',
   },
   sheetOverlay: {
