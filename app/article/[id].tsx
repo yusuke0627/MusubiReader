@@ -16,6 +16,7 @@ import {
   MusubiWebView,
   type MusubiWebViewAutoScrollEvent,
   type MusubiWebViewLoadEndEvent,
+  type MusubiWebViewTranslationEvent,
 } from '../../modules/musubi-webview/src';
 import type { Article } from '../../src/domain/types';
 import { useAppData } from '../../src/state/app-context';
@@ -67,6 +68,13 @@ export default function ArticleReaderScreen() {
   const [autoScrollSpeedIndex, setAutoScrollSpeedIndex] = useState(
     lastAutoScrollSpeedIndex
   );
+  const [bilingualEnabled, setBilingualEnabled] = useState(false);
+  const [translationState, setTranslationState] =
+    useState<MusubiWebViewTranslationEvent>({
+      status: 'idle',
+      translatedCount: 0,
+      totalCount: 0,
+    });
 
   const currentSpeedPreset =
     AUTO_SCROLL_SPEED_PRESETS[autoScrollSpeedIndex] ??
@@ -74,7 +82,34 @@ export default function ArticleReaderScreen() {
 
   useEffect(() => {
     setIsAutoScrolling(false);
+    setBilingualEnabled(false);
+    setTranslationState({ status: 'idle', translatedCount: 0, totalCount: 0 });
   }, [articleId]);
+
+  const handleToggleBilingualTranslation = useCallback(() => {
+    setBilingualEnabled((prev) => {
+      const next = !prev;
+      if (!next) {
+        setTranslationState({
+          status: 'idle',
+          translatedCount: 0,
+          totalCount: 0,
+        });
+      }
+      return next;
+    });
+  }, []);
+
+  const handleTranslationStateChange = useCallback(
+    (event: NativeSyntheticEvent<MusubiWebViewTranslationEvent>) => {
+      const next = event.nativeEvent;
+      setTranslationState(next);
+      if (next.status === 'unsupported' || next.status === 'error') {
+        setBilingualEnabled(false);
+      }
+    },
+    []
+  );
 
   const handleToggleAutoScroll = useCallback(() => {
     setIsAutoScrolling((prev) => !prev);
@@ -571,6 +606,35 @@ export default function ArticleReaderScreen() {
         </View>
       ) : null}
 
+      {translationState.error || translationState.message ? (
+        <View
+          testID="reader-translation-notice"
+          style={[
+            styles.statusBanner,
+            {
+              backgroundColor: translationState.error
+                ? colors.dangerSoft
+                : colors.accentSoft,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={2}
+            style={[
+              styles.statusBannerText,
+              {
+                color: translationState.error
+                  ? colors.danger
+                  : colors.accentText,
+              },
+            ]}
+          >
+            {translationState.error ?? translationState.message}
+          </Text>
+        </View>
+      ) : null}
+
       <View style={styles.webViewWrapper}>
         <MusubiWebView
           style={styles.webView}
@@ -580,10 +644,50 @@ export default function ArticleReaderScreen() {
           preferOfflineCache={preferCache && Boolean(offlineHtmlPath)}
           autoScrollEnabled={isAutoScrolling}
           autoScrollSpeed={currentSpeedPreset.pointsPerSecond}
+          bilingualTranslationEnabled={bilingualEnabled}
           onLoadStart={handleLoadStart}
           onLoadEnd={handleLoadEnd}
           onAutoScrollStateChange={handleAutoScrollStateChange}
+          onTranslationStateChange={handleTranslationStateChange}
         />
+
+        <Pressable
+          testID="reader-bilingual-toggle"
+          accessibilityRole="button"
+          accessibilityState={{ selected: bilingualEnabled }}
+          accessibilityLabel={
+            bilingualEnabled ? '日本語対訳を解除' : '日本語対訳を表示'
+          }
+          onPress={handleToggleBilingualTranslation}
+          style={[
+            styles.bilingualPill,
+            {
+              backgroundColor: bilingualEnabled
+                ? colors.accent
+                : colors.surface,
+              borderColor: bilingualEnabled ? colors.accent : colors.border,
+            },
+          ]}
+        >
+          {bilingualEnabled && translationState.status === 'translating' ? (
+            <ActivityIndicator size="small" color="#FFFFFF" />
+          ) : null}
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.autoScrollToggleText,
+              { color: bilingualEnabled ? '#FFFFFF' : colors.text },
+            ]}
+          >
+            {bilingualEnabled
+              ? translationState.status === 'translating'
+                ? translationState.totalCount > 0
+                  ? `翻訳中 ${translationState.translatedCount}/${translationState.totalCount}`
+                  : '翻訳中…'
+                : '🌐 対訳中'
+              : '🌐 対訳'}
+          </Text>
+        </Pressable>
 
         <View
           testID="reader-autoscroll-pill"
@@ -676,6 +780,24 @@ const styles = StyleSheet.create({
   },
   webView: {
     flex: 1,
+  },
+  bilingualPill: {
+    position: 'absolute',
+    left: 14,
+    bottom: 14,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 13,
+    paddingVertical: 8,
+    minHeight: 38,
+    shadowColor: '#000000',
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    shadowOffset: { width: 0, height: 3 },
+    elevation: 4,
   },
   autoScrollPill: {
     position: 'absolute',

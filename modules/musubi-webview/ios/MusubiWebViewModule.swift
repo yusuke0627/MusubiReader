@@ -16,7 +16,7 @@ public final class MusubiWebViewModule: Module {
     }
 
     View(MusubiWebView.self) {
-      Events("onLoadStart", "onLoadEnd", "onAutoScrollStateChange")
+      Events("onLoadStart", "onLoadEnd", "onAutoScrollStateChange", "onTranslationStateChange")
 
       Prop("url") { (view, url: String?) in
         view.url = url ?? ""
@@ -44,6 +44,10 @@ public final class MusubiWebViewModule: Module {
 
       Prop("autoScrollSpeed", 40.0) { (view, autoScrollSpeed: Double) in
         view.autoScrollSpeed = max(0, autoScrollSpeed)
+      }
+
+      Prop("bilingualTranslationEnabled", false) { (view, enabled: Bool) in
+        view.bilingualTranslationEnabled = enabled
       }
 
       OnViewDidUpdateProps { view in

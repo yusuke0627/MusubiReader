@@ -1,7 +1,11 @@
 import ExpoModulesCore
 import Foundation
+import SwiftUI
 import UIKit
 import WebKit
+#if canImport(Translation)
+import Translation
+#endif
 
 @MainActor
 final class MusubiAdBlockRuleStore {
@@ -88,15 +92,21 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   var ignoreHttpCache: Bool = false
   var autoScrollEnabled: Bool = false
   var autoScrollSpeed: Double = 40.0
+  var bilingualTranslationEnabled: Bool = false
 
   let onLoadStart = EventDispatcher()
   let onLoadEnd = EventDispatcher()
   let onAutoScrollStateChange = EventDispatcher()
+  let onTranslationStateChange = EventDispatcher()
 
   private let webView: WKWebView
   private var displayLink: CADisplayLink?
   private var lastAutoScrollTimestamp: CFTimeInterval?
   private var didDisableIdleTimer = false
+  private var appliedBilingualTranslationEnabled: Bool = false
+  private var translationGeneration: UInt64 = 0
+  private var translationHostController: UIViewController?
+  private var translationBridgeBox: AnyObject?
   private var loadedUrl: String?
   private var appliedAdBlockEnabled: Bool?
   private var appliedPreferOfflineCache: Bool?
@@ -247,8 +257,13 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     let urlChanged = normalizedUrl != loadedUrl
     let adBlockChanged = adBlockEnabled != appliedAdBlockEnabled
     let preferCacheChanged = preferOfflineCache != appliedPreferOfflineCache
+    let translationChanged = bilingualTranslationEnabled != appliedBilingualTranslationEnabled
 
     if !urlChanged && !adBlockChanged && !preferCacheChanged {
+      if translationChanged {
+        appliedBilingualTranslationEnabled = bilingualTranslationEnabled
+        updateBilingualTranslationState()
+      }
       if initialLoadFailed && !isShowingOfflineFallback && !hasAttemptedOfflineFallback {
         _ = loadOfflineHtmlIfAvailable(baseUrlString: normalizedUrl)
       }
@@ -256,6 +271,8 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     }
 
     if urlChanged || preferCacheChanged {
+      cancelAndClearBilingualTranslation(emitIdle: appliedBilingualTranslationEnabled)
+      appliedBilingualTranslationEnabled = bilingualTranslationEnabled
       loadedUrl = normalizedUrl
       appliedPreferOfflineCache = preferOfflineCache
       allowedOfflineDirectory = nil
@@ -610,6 +627,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         "durationMs": durationMs,
         "blockedCount": 0
       ])
+      if bilingualTranslationEnabled {
+        startBilingualTranslationIfReady()
+      }
       return
     }
 
@@ -629,6 +649,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
           "durationMs": durationMs,
           "blockedCount": count
         ])
+        if self.bilingualTranslationEnabled {
+          self.startBilingualTranslationIfReady()
+        }
       }
     }
   }
@@ -690,4 +713,367 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     }
     return nil
   }
+
+  // MARK: - iOS 18+ Bilingual Translation (Immersive Translate Style)
+
+  private static let extractTranslatableBlocksScript = """
+    (function() {
+      try {
+        if (!document.getElementById('musubi-bilingual-style')) {
+          var style = document.createElement('style');
+          style.id = 'musubi-bilingual-style';
+          style.textContent = [
+            '.musubi-bilingual-tr {',
+            '  display: block;',
+            '  margin: 0.35em 0 0.7em 0;',
+            '  padding: 0.32em 0.65em;',
+            '  border-left: 3px solid #2563EB;',
+            '  background: rgba(37, 99, 235, 0.08);',
+            '  border-radius: 0 6px 6px 0;',
+            '  font-size: 0.94em;',
+            '  line-height: 1.65;',
+            '  font-weight: 400;',
+            '  word-break: break-word;',
+            '}',
+            '@media (prefers-color-scheme: dark) {',
+            '  .musubi-bilingual-tr {',
+            '    border-left-color: #60A5FA;',
+            '    background: rgba(96, 165, 250, 0.14);',
+            '  }',
+            '}'
+          ].join('\\n');
+          (document.head || document.documentElement).appendChild(style);
+        }
+
+        document.querySelectorAll('.musubi-bilingual-tr').forEach(function(el) {
+          el.remove();
+        });
+
+        var candidates = document.querySelectorAll('h1, h2, h3, h4, p, li, blockquote, figcaption, td');
+        var skipParentSelector = 'script, style, noscript, nav, footer, code, pre, svg, textarea, input, select, button, .musubi-bilingual-tr';
+        var nestedBlockSelector = 'p, h1, h2, h3, h4, blockquote, li';
+        var results = [];
+        var maxBlocks = 120;
+
+        for (var i = 0; i < candidates.length && results.length < maxBlocks; i++) {
+          var el = candidates[i];
+          if (el.closest(skipParentSelector)) {
+            continue;
+          }
+          if (el.tagName === 'LI' && el.querySelector(nestedBlockSelector)) {
+            continue;
+          }
+          var text = (el.innerText || el.textContent || '').replace(/\\s+/g, ' ').trim();
+          if (text.length < 8 || text.length > 2000) {
+            continue;
+          }
+          var jpMatches = text.match(/[\\u3040-\\u309F\\u30A0-\\u30FF]/g);
+          var jpRatio = jpMatches ? jpMatches.length / text.length : 0;
+          if (jpRatio > 0.2) {
+            continue;
+          }
+          var id = 'm-' + results.length;
+          el.setAttribute('data-musubi-tr-id', id);
+          results.push({ id: id, text: text });
+        }
+
+        return JSON.stringify(results);
+      } catch (e) {
+        return '[]';
+      }
+    })();
+  """
+
+  private static let clearBilingualTranslationsScript = """
+    (function() {
+      try {
+        document.querySelectorAll('.musubi-bilingual-tr').forEach(function(el) {
+          el.remove();
+        });
+        document.querySelectorAll('[data-musubi-tr-id]').forEach(function(el) {
+          el.removeAttribute('data-musubi-tr-id');
+        });
+      } catch (e) {}
+    })();
+  """
+
+  private func updateBilingualTranslationState() {
+    if bilingualTranslationEnabled {
+      startBilingualTranslationIfReady()
+    } else {
+      cancelAndClearBilingualTranslation(emitIdle: true)
+    }
+  }
+
+  private func cancelAndClearBilingualTranslation(emitIdle: Bool) {
+    translationGeneration &+= 1
+    #if canImport(Translation)
+    if #available(iOS 18.0, *), let bridge = translationBridgeBox as? MusubiTranslationBridgeModel {
+      bridge.cancel()
+    }
+    #endif
+    webView.evaluateJavaScript(Self.clearBilingualTranslationsScript, completionHandler: nil)
+    if emitIdle {
+      onTranslationStateChange([
+        "status": "idle",
+        "translatedCount": 0,
+        "totalCount": 0,
+      ])
+    }
+  }
+
+  private func startBilingualTranslationIfReady() {
+    guard bilingualTranslationEnabled else {
+      return
+    }
+    guard hasFinishedInitialLoad && !isLoadInProgress else {
+      onTranslationStateChange([
+        "status": "translating",
+        "translatedCount": 0,
+        "totalCount": 0,
+      ])
+      return
+    }
+
+    #if canImport(Translation)
+    if #available(iOS 18.0, *) {
+      runNativeBilingualTranslation()
+      return
+    }
+    #endif
+
+    onTranslationStateChange([
+      "status": "unsupported",
+      "translatedCount": 0,
+      "totalCount": 0,
+      "error": "対訳機能には iOS 18 以降が必要です",
+    ])
+  }
+
+  private func injectTranslatedParagraph(id: String, translatedText: String) {
+    guard let idData = try? JSONSerialization.data(withJSONObject: [id]),
+          let textData = try? JSONSerialization.data(withJSONObject: [translatedText]),
+          let idArrayJson = String(data: idData, encoding: .utf8),
+          let textArrayJson = String(data: textData, encoding: .utf8) else {
+      return
+    }
+
+    let script = """
+      (function() {
+        try {
+          var id = (\(idArrayJson))[0];
+          var translated = (\(textArrayJson))[0];
+          var target = document.querySelector('[data-musubi-tr-id="' + id + '"]');
+          if (!target || !translated) return;
+          var existing = target.nextElementSibling;
+          if (existing && existing.classList && existing.classList.contains('musubi-bilingual-tr') && existing.getAttribute('data-musubi-for') === id) {
+            existing.textContent = translated;
+            return;
+          }
+          var div = document.createElement('div');
+          div.className = 'musubi-bilingual-tr';
+          div.setAttribute('data-musubi-for', id);
+          div.textContent = translated;
+          target.insertAdjacentElement('afterend', div);
+        } catch (e) {}
+      })();
+    """
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  #if canImport(Translation)
+  @available(iOS 18.0, *)
+  private func ensureTranslationBridge() -> MusubiTranslationBridgeModel {
+    if let existing = translationBridgeBox as? MusubiTranslationBridgeModel {
+      return existing
+    }
+    let model = MusubiTranslationBridgeModel()
+    let host = UIHostingController(rootView: MusubiTranslationHostView(model: model))
+    host.view.backgroundColor = .clear
+    host.view.isUserInteractionEnabled = false
+    host.view.frame = CGRect(x: 0, y: 0, width: 1, height: 1)
+    addSubview(host.view)
+    translationHostController = host
+    translationBridgeBox = model
+    return model
+  }
+
+  @available(iOS 18.0, *)
+  private func runNativeBilingualTranslation() {
+    translationGeneration &+= 1
+    let currentGen = translationGeneration
+
+    onTranslationStateChange([
+      "status": "translating",
+      "translatedCount": 0,
+      "totalCount": 0,
+    ])
+
+    webView.evaluateJavaScript(Self.extractTranslatableBlocksScript) { [weak self] result, _ in
+      Task { @MainActor in
+        guard let self, self.translationGeneration == currentGen, self.bilingualTranslationEnabled else {
+          return
+        }
+        guard let jsonString = result as? String,
+              let data = jsonString.data(using: .utf8),
+              let rawItems = try? JSONSerialization.jsonObject(with: data) as? [[String: String]] else {
+          self.onTranslationStateChange([
+            "status": "error",
+            "translatedCount": 0,
+            "totalCount": 0,
+            "error": "ページ本文の抽出に失敗しました",
+          ])
+          return
+        }
+
+        let requests: [TranslationSession.Request] = rawItems.compactMap { item in
+          guard let id = item["id"], let text = item["text"], !text.isEmpty else {
+            return nil
+          }
+          return TranslationSession.Request(sourceText: text, clientIdentifier: id)
+        }
+
+        if requests.isEmpty {
+          self.onTranslationStateChange([
+            "status": "done",
+            "translatedCount": 0,
+            "totalCount": 0,
+            "message": "翻訳対象の外国語テキストがありません",
+          ])
+          return
+        }
+
+        let total = requests.count
+        var translatedSoFar = 0
+        self.onTranslationStateChange([
+          "status": "translating",
+          "translatedCount": 0,
+          "totalCount": total,
+        ])
+
+        let bridge = self.ensureTranslationBridge()
+        bridge.start(
+          requests: requests,
+          onTranslated: { [weak self] id, translatedText in
+            guard let self, self.translationGeneration == currentGen, self.bilingualTranslationEnabled else {
+              return
+            }
+            translatedSoFar += 1
+            self.injectTranslatedParagraph(id: id, translatedText: translatedText)
+            self.onTranslationStateChange([
+              "status": "translating",
+              "translatedCount": translatedSoFar,
+              "totalCount": total,
+            ])
+          },
+          onFinished: { [weak self] errorMessage in
+            guard let self, self.translationGeneration == currentGen else {
+              return
+            }
+            if let errorMessage {
+              self.onTranslationStateChange([
+                "status": "error",
+                "translatedCount": translatedSoFar,
+                "totalCount": total,
+                "error": errorMessage,
+              ])
+            } else {
+              self.onTranslationStateChange([
+                "status": "done",
+                "translatedCount": translatedSoFar,
+                "totalCount": total,
+              ])
+            }
+          }
+        )
+      }
+    }
+  }
+  #endif
 }
+
+#if canImport(Translation)
+@available(iOS 18.0, *)
+@MainActor
+private final class MusubiTranslationBridgeModel: ObservableObject {
+  @Published var configuration: TranslationSession.Configuration?
+
+  private var pendingRequests: [TranslationSession.Request] = []
+  private var onTranslated: ((String, String) -> Void)?
+  private var onFinished: ((String?) -> Void)?
+  private var runGeneration: UInt64 = 0
+
+  func start(
+    requests: [TranslationSession.Request],
+    onTranslated: @escaping (String, String) -> Void,
+    onFinished: @escaping (String?) -> Void
+  ) {
+    runGeneration &+= 1
+    self.pendingRequests = requests
+    self.onTranslated = onTranslated
+    self.onFinished = onFinished
+
+    if configuration == nil {
+      configuration = TranslationSession.Configuration(
+        source: nil,
+        target: Locale.Language(identifier: "ja")
+      )
+    } else {
+      configuration?.invalidate()
+    }
+  }
+
+  func cancel() {
+    runGeneration &+= 1
+    pendingRequests = []
+    onTranslated = nil
+    onFinished = nil
+    configuration = nil
+  }
+
+  func runSession(_ session: TranslationSession) async {
+    let myGen = runGeneration
+    let requests = pendingRequests
+    let translatedCallback = onTranslated
+    let finishedCallback = onFinished
+
+    guard !requests.isEmpty else {
+      return
+    }
+
+    do {
+      try await session.prepareTranslation()
+      for try await response in session.translate(batch: requests) {
+        if Task.isCancelled || runGeneration != myGen {
+          return
+        }
+        if let id = response.clientIdentifier {
+          translatedCallback?(id, response.targetText)
+        }
+      }
+      if !Task.isCancelled && runGeneration == myGen {
+        finishedCallback?(nil)
+      }
+    } catch {
+      if Task.isCancelled || runGeneration != myGen {
+        return
+      }
+      finishedCallback?(error.localizedDescription)
+    }
+  }
+}
+
+@available(iOS 18.0, *)
+private struct MusubiTranslationHostView: View {
+  @ObservedObject var model: MusubiTranslationBridgeModel
+
+  var body: some View {
+    Color.clear
+      .frame(width: 1, height: 1)
+      .allowsHitTesting(false)
+      .translationTask(model.configuration) { session in
+        await model.runSession(session)
+      }
+  }
+}
+#endif
