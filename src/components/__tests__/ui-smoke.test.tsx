@@ -213,14 +213,15 @@ async function flushEffects() {
 
 function makeSampleArticle(overrides: Partial<Article> = {}): Article {
   const now = 1_700_000_000_000;
+  const id = overrides.id ?? 'art-1';
   return {
-    id: 'art-1',
+    id,
     packId: 'matome-5ch',
     siteId: 'it-sokuhou',
     siteName: 'IT速報',
     category: 'IT・ガジェット',
     title: 'TypeScript 6.0の新機能まとめ',
-    url: 'https://example.com/1',
+    url: `https://example.com/${id}`,
     summary: '型チェックがさらに高速化',
     tags: ['TypeScript'],
     publishedAt: now - 10 * 60 * 1000,
@@ -1865,6 +1866,96 @@ describe('MusubiReader UI smoke tests', () => {
     expect(extractAllText(root.container)).toContain(
       'Switch 2 の最新リーク情報まとめ'
     );
+
+    await act(async () => {
+      root.unmount();
+    });
+    await flushEffects();
+    close();
+  });
+
+  test('HomeScreen deduplicates similar matome titles by default and lets users toggle duplicate filtering off', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+    await catalogRepo.getEffectiveCatalog();
+
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'dup-1',
+        siteId: 'hamusoku',
+        siteName: 'ハムスター速報',
+        title: '【悲報】セブンイレブン、26日から揚げ物半額セールｗｗｗ',
+        url: 'https://hamusoku.example/1',
+        publishedAt: 2000,
+      }),
+      makeSampleArticle({
+        id: 'dup-2',
+        siteId: 'itai',
+        siteName: '痛いニュース',
+        title: '【朗報】セブンイレブン、26日から揚げ物半額セール！',
+        url: 'https://itai.example/2',
+        publishedAt: 1000,
+      }),
+      makeSampleArticle({
+        id: 'unique-1',
+        siteId: 'alfalfa',
+        siteName: 'アルファルファモザイク',
+        title: 'スズキがレアメタルを使わないEV電池を生産へ',
+        url: 'https://alfalfa.example/3',
+        publishedAt: 1500,
+      }),
+    ]);
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 0,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <HomeScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    // Default ON: hides 1 duplicate and shows (-1) badge on chip
+    const dedupeBtn = findByTestId(root.container, 'home-dedupe-filter-button');
+    expect(extractAllText(dedupeBtn)).toContain('重複除外 (-1)');
+    expect(extractAllText(root.container)).toContain('ハムスター速報');
+    expect(extractAllText(root.container)).not.toContain('痛いニュース');
+    expect(extractAllText(root.container)).toContain('アルファルファモザイク');
+
+    // Toggle OFF: both duplicate sites become visible
+    await act(async () => {
+      pressNode(dedupeBtn);
+    });
+    expect(extractAllText(root.container)).toContain('ハムスター速報');
+    expect(extractAllText(root.container)).toContain('痛いニュース');
 
     await act(async () => {
       root.unmount();
