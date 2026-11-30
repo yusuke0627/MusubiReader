@@ -6,6 +6,7 @@ import {
   Modal,
   Pressable,
   RefreshControl,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -16,6 +17,7 @@ import { ALL_CATEGORIES, CategoryBar } from '../../src/components/CategoryBar';
 import { PackSwitcher, type PackTabItem } from '../../src/components/PackSwitcher';
 import { PREFETCH_BATCH_SIZE_OPTIONS } from '../../src/data/repositories/settings-repository';
 import { MY_RSS_PACK_ID } from '../../src/domain/catalog-merge';
+import { dedupeArticles } from '../../src/domain/dedupe';
 import type { Article } from '../../src/domain/types';
 import { useAppData } from '../../src/state/app-context';
 import { useThemeColors } from '../../src/theme/tokens';
@@ -84,6 +86,7 @@ export default function HomeScreen() {
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
   const [isCountPickerOpen, setIsCountPickerOpen] = useState(false);
   const [downloadedOnly, setDownloadedOnly] = useState(false);
+  const [hideDuplicates, setHideDuplicates] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const manualFilterOverrideRef = useRef<boolean | null>(null);
   const lastNetworkTypeRef = useRef<string | undefined>(undefined);
@@ -134,26 +137,39 @@ export default function HomeScreen() {
     [searchQuery]
   );
 
-  const displayedArticles = useMemo(
-    () =>
-      articles.filter((article) => {
-        if (
-          downloadedOnly &&
-          !article.isPrefetched &&
-          !cachedIdSet.has(article.id)
-        ) {
+  const { displayedArticles, hiddenDuplicateCount } = useMemo(() => {
+    const filtered = articles.filter((article) => {
+      if (
+        downloadedOnly &&
+        !article.isPrefetched &&
+        !cachedIdSet.has(article.id)
+      ) {
+        return false;
+      }
+      if (normalizedSearchQuery) {
+        const haystack = `${article.title} ${article.siteName} ${article.category}`.toLowerCase();
+        if (!haystack.includes(normalizedSearchQuery)) {
           return false;
         }
-        if (normalizedSearchQuery) {
-          const haystack = `${article.title} ${article.siteName} ${article.category}`.toLowerCase();
-          if (!haystack.includes(normalizedSearchQuery)) {
-            return false;
-          }
-        }
-        return true;
-      }),
-    [articles, downloadedOnly, cachedIdSet, normalizedSearchQuery]
-  );
+      }
+      return true;
+    });
+
+    if (!hideDuplicates) {
+      return { displayedArticles: filtered, hiddenDuplicateCount: 0 };
+    }
+    const deduped = dedupeArticles(filtered, { cachedIds: cachedIdSet });
+    return {
+      displayedArticles: deduped.articles,
+      hiddenDuplicateCount: deduped.hiddenCount,
+    };
+  }, [
+    articles,
+    downloadedOnly,
+    hideDuplicates,
+    cachedIdSet,
+    normalizedSearchQuery,
+  ]);
 
   const handleToggleDownloadedOnly = useCallback(() => {
     setDownloadedOnly((prev) => {
@@ -161,6 +177,10 @@ export default function HomeScreen() {
       manualFilterOverrideRef.current = next;
       return next;
     });
+  }, []);
+
+  const handleToggleHideDuplicates = useCallback(() => {
+    setHideDuplicates((prev) => !prev);
   }, []);
 
   const handleShowAllArticles = useCallback(() => {
@@ -407,40 +427,80 @@ export default function HomeScreen() {
           { backgroundColor: colors.surface, borderBottomColor: colors.border },
         ]}
       >
-        <Pressable
-          testID="home-downloaded-filter-button"
-          accessibilityRole="button"
-          accessibilityState={{ selected: downloadedOnly }}
-          onPress={handleToggleDownloadedOnly}
-          style={[
-            styles.filterChip,
-            {
-              backgroundColor: downloadedOnly
-                ? colors.badgeSuccessBg
-                : colors.surfaceSecondary,
-              borderColor: downloadedOnly
-                ? colors.badgeSuccessText
-                : colors.border,
-            },
-          ]}
+        <ScrollView
+          horizontal
+          showsHorizontalScrollIndicator={false}
+          style={styles.filterChipsScroll}
+          contentContainerStyle={styles.filterChipsRow}
         >
-          <Text
-            numberOfLines={1}
-            ellipsizeMode="tail"
+          <Pressable
+            testID="home-dedupe-filter-button"
+            accessibilityRole="button"
+            accessibilityState={{ selected: hideDuplicates }}
+            onPress={handleToggleHideDuplicates}
             style={[
-              styles.filterChipText,
+              styles.filterChip,
               {
-                color: downloadedOnly
-                  ? colors.badgeSuccessText
-                  : colors.textSecondary,
+                backgroundColor: hideDuplicates
+                  ? colors.accentSoft
+                  : colors.surfaceSecondary,
+                borderColor: hideDuplicates ? colors.accent : colors.border,
               },
             ]}
           >
-            {downloadedOnly
-              ? `✓ ダウンロード済みのみ (${downloadedInTabCount})`
-              : `ダウンロード済みのみ (${downloadedInTabCount})`}
-          </Text>
-        </Pressable>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.filterChipText,
+                {
+                  color: hideDuplicates
+                    ? colors.accentText
+                    : colors.textSecondary,
+                },
+              ]}
+            >
+              {hideDuplicates
+                ? hiddenDuplicateCount > 0
+                  ? `✓ 重複除外 (-${hiddenDuplicateCount})`
+                  : '✓ 重複除外'
+                : '重複除外'}
+            </Text>
+          </Pressable>
+          <Pressable
+            testID="home-downloaded-filter-button"
+            accessibilityRole="button"
+            accessibilityState={{ selected: downloadedOnly }}
+            onPress={handleToggleDownloadedOnly}
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor: downloadedOnly
+                  ? colors.badgeSuccessBg
+                  : colors.surfaceSecondary,
+                borderColor: downloadedOnly
+                  ? colors.badgeSuccessText
+                  : colors.border,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              ellipsizeMode="tail"
+              style={[
+                styles.filterChipText,
+                {
+                  color: downloadedOnly
+                    ? colors.badgeSuccessText
+                    : colors.textSecondary,
+                },
+              ]}
+            >
+              {downloadedOnly
+                ? `✓ ダウンロード済みのみ (${downloadedInTabCount})`
+                : `ダウンロード済みのみ (${downloadedInTabCount})`}
+            </Text>
+          </Pressable>
+        </ScrollView>
         {isSyncing || isPrefetching ? (
           <Pressable
             testID="home-prefetch-cancel-button"
@@ -739,8 +799,18 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
+  filterChipsScroll: {
+    flex: 1,
+    minWidth: 0,
+  },
+  filterChipsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingRight: 4,
+  },
   filterChip: {
-    flexShrink: 1,
+    flexShrink: 0,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 999,
