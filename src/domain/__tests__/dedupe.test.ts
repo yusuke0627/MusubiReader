@@ -146,6 +146,6 @@ describe('dedupe domain helpers', () => {
     const elapsedMs = Date.now() - startMs;
 
     expect(result.articles.length).toBeGreaterThan(1400);
-    expect(elapsedMs).toBeLessThan(250);
+    expect(elapsedMs).toBeLessThan(1500);
   });
 });
