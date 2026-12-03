@@ -52,6 +52,46 @@ describe('resolveAdBlockRulesJson', () => {
     expect(resolveAdBlockRulesJson(missingSelector)).toBe(expectedDefaultJson);
   });
 
+  test('bundled default-rules.json contains 60+ valid WebKit rules covering Japanese & global ad networks and cosmetic hiding', () => {
+    expect(Array.isArray(defaultRules)).toBe(true);
+    expect(defaultRules.length).toBeGreaterThanOrEqual(60);
+
+    // Every bundled rule must compile as a valid RegExp and pass our validator
+    expect(resolveAdBlockRulesJson(JSON.stringify(defaultRules))).toBe(
+      expectedDefaultJson
+    );
+    for (const rule of defaultRules) {
+      expect(() => new RegExp(rule.trigger['url-filter'])).not.toThrow();
+    }
+
+    const joinedFilters = defaultRules
+      .map((r) => r.trigger['url-filter'])
+      .join('\n');
+    for (const expectedDomain of [
+      'doubleclick',
+      'zucks',
+      'fluct',
+      'yads',
+      'a8',
+      'blogroll',
+      'amazon-adsystem',
+      'taboola',
+    ]) {
+      expect(joinedFilters).toContain(expectedDomain);
+    }
+
+    const cssHideRules = defaultRules.filter(
+      (r) => r.action.type === 'css-display-none'
+    );
+    expect(cssHideRules.length).toBeGreaterThanOrEqual(2);
+    const joinedSelectors = cssHideRules
+      .map((r) => ('selector' in r.action ? r.action.selector : ''))
+      .join(',');
+    expect(joinedSelectors).toContain('.adsbygoogle');
+    expect(joinedSelectors).toContain('.rss_blogroll');
+    expect(joinedSelectors).toContain('.ad-overlay');
+  });
+
   test('returns remoteJson verbatim when it is a valid WKContentRuleList array', () => {
     const validRemoteJson = JSON.stringify([
       {

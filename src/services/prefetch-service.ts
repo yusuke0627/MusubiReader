@@ -42,7 +42,7 @@ const MOBILE_ASSET_HEADERS: Record<string, string> = {
 const LINK_TAG_REGEX = /<link\b[^>]*>/gi;
 const CSS_URL_REGEX = /url\(\s*(['"]?)([^'")]+)\1\s*\)/gi;
 const SAFE_MOBILE_STYLE_TAG =
-  '<style data-musubi-safe="1">html,body{max-width:100%!important;overflow-x:hidden!important;}img,video{max-width:100%!important;height:auto!important;}</style>';
+  '<style data-musubi-safe="1">html,body{max-width:100%!important;overflow-x:hidden!important;}img,video{max-width:100%!important;height:auto!important;}.adsbygoogle,ins.adsbygoogle,[id^="div-gpt-ad"],.ad-container,.ad_container,.ad_area,.ad-area,.ad_banner,.ad-banner,.ld_ad_slot,.microad_banner,.nend_wrapper,.gn_ad_area,.imobile_ad,.adstir,.popin_recommend,.logly-lift-ad,.blogroll-wrapper,.blogroll-channel,.rss_blogroll,.antenna_box,.antenna-box,.mutual-rss,.sogo-rss,.pr_area,.pr-area,.ad-overlay,.overlay-ad,.floating-ad,.sticky-ad,.fixed-ad,#footer-ad,.footer-ad,.sp-footer-ad{display:none!important;height:0!important;margin:0!important;padding:0!important;}</style>';
 
 export interface NetworkStateLike {
   type?: string;

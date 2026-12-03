@@ -304,11 +304,163 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     }
   }
 
+  private static let cosmeticAdBlockUserScriptSource = """
+    (function() {
+      if (window.__musubiCosmeticAdBlockInstalled) return;
+      window.__musubiCosmeticAdBlockInstalled = true;
+      window.__musubiDynamicBlockedCount = 0;
+
+      var HIDE_SELECTORS = [
+        '.adsbygoogle',
+        'ins.adsbygoogle',
+        '[id^="div-gpt-ad"]',
+        '[id^="google_ads_iframe"]',
+        '.ad-container', '.ad_container',
+        '.ad_area', '.ad-area',
+        '.ad_banner', '.ad-banner',
+        '.ad_box', '.ad-box',
+        '.ad_wrapper', '.ad-wrapper',
+        '.ld_ad_slot',
+        '.microad_banner', '.microad',
+        '.nend_wrapper',
+        '.gn_ad_area', '.geniee',
+        '.imobile_ad', '.imobile_infeed_ad',
+        '.adstir',
+        '.popin_recommend',
+        '.logly-lift-ad',
+        '.zucks-ad', '.fluct-ad', '.yads_ad_item', '.criteo_ad',
+        '.taboola-widget', '.OUTBRAIN',
+        '[id^="taboola-"]', '[id^="outbrain_widget"]',
+        '[data-ad-slot]', '[data-google-query-id]',
+        '.blogroll-wrapper', '.blogroll-channel', '.rss_blogroll',
+        '.antenna_box', '.antenna-box', '.mutual-rss', '.sogo-rss',
+        '.pr_area', '.pr-area', '.pr-article',
+        '.sponsor-link', '.sponsored-links',
+        '.ad-overlay', '.overlay-ad', '.floating-ad', '.sticky-ad', '.fixed-ad',
+        '#ad-overlay', '#overlay-ad', '#footer-ad', '.footer-ad', '.sp-footer-ad'
+      ];
+
+      function ensureCosmeticStyle() {
+        if (document.getElementById('musubi-adblock-v2-style')) return;
+        var style = document.createElement('style');
+        style.id = 'musubi-adblock-v2-style';
+        style.textContent = HIDE_SELECTORS.join(',') + '{display:none!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;}';
+        (document.head || document.documentElement).appendChild(style);
+      }
+
+      var AD_HOST_PATTERN = /(doubleclick|googlesyndication|googleadservices|adingo|geniee|i-mobile|microad|nend|ad-stir|ladsp|logly|popin|socdm|criteo|taboola|outbrain|zucks|fluct|gmossp|a8\\.net|accesstrade|valuecommerce|dmm\\.co\\.jp|amazon-adsystem|shinobi\\.jp|blogroll\\.livedoor|yads\\.|teads\\.tv|mgid\\.com)/i;
+      var AD_TOKEN_PATTERN = /(^|[-_\\s])(ad|ads|adv|advert|adbox|adarea|adbanner|overlay[-_]?ad|footer[-_]?ad|floating[-_]?ad|sticky[-_]?ad|sponsor|pr[-_]?banner|pr[-_]?box|blogroll|antenna|nend|imobile|zucks|fluct|geniee|microad|adstir)($|[-_\\s0-9])/i;
+      var AD_LABEL_ONLY_PATTERN = /^(pr|ad|ads|広告|スポンサーリンク|スポンサードリンク|おすすめpr)$/i;
+
+      function hideNode(el) {
+        if (!el || el.getAttribute('data-musubi-hidden') === '1') return;
+        el.setAttribute('data-musubi-hidden', '1');
+        el.style.setProperty('display', 'none', 'important');
+        el.style.setProperty('height', '0', 'important');
+        el.style.setProperty('min-height', '0', 'important');
+        window.__musubiDynamicBlockedCount += 1;
+      }
+
+      function isLikelyStickyAdOverlay(el) {
+        if (!el || el === document.body || el === document.documentElement) return false;
+        var tag = el.tagName;
+        if (tag === 'HEADER' || tag === 'NAV' || tag === 'MAIN' || tag === 'ARTICLE') return false;
+        var style = window.getComputedStyle(el);
+        if (!style || (style.position !== 'fixed' && style.position !== 'sticky')) return false;
+        if (style.display === 'none' || style.visibility === 'hidden') return false;
+
+        var rect = el.getBoundingClientRect();
+        var vh = window.innerHeight || 800;
+        var vw = window.innerWidth || 390;
+        if (rect.width < vw * 0.45 || rect.height < 36 || rect.height > 210) return false;
+
+        var nearBottom = rect.bottom >= vh - 32;
+        var nearTop = rect.top <= 16;
+        if (!nearBottom && !nearTop) return false;
+
+        var ident = ((el.id || '') + ' ' + (typeof el.className === 'string' ? el.className : '')).trim();
+        if (AD_TOKEN_PATTERN.test(ident)) return true;
+
+        var iframe = el.querySelector('iframe');
+        if (iframe) return true;
+
+        var links = el.querySelectorAll('a[href]');
+        for (var i = 0; i < links.length; i++) {
+          if (AD_HOST_PATTERN.test(links[i].getAttribute('href') || '')) {
+            return true;
+          }
+        }
+        return false;
+      }
+
+      function sweepPage() {
+        try {
+          ensureCosmeticStyle();
+
+          // 1. Remove third-party ad iframes and hide empty ad containers
+          var iframes = document.querySelectorAll('iframe[src]');
+          for (var i = 0; i < iframes.length; i++) {
+            var src = iframes[i].getAttribute('src') || '';
+            if (AD_HOST_PATTERN.test(src)) {
+              hideNode(iframes[i]);
+            }
+          }
+
+          // 2. Collapse empty or label-only ad boxes so no white gaps remain
+          var boxes = document.querySelectorAll('div, section, aside');
+          for (var j = 0; j < boxes.length; j++) {
+            var box = boxes[j];
+            if (box.getAttribute('data-musubi-hidden') === '1') continue;
+            if (isLikelyStickyAdOverlay(box)) {
+              hideNode(box);
+              continue;
+            }
+            var ident = ((box.id || '') + ' ' + (typeof box.className === 'string' ? box.className : '')).trim();
+            if (!ident || !AD_TOKEN_PATTERN.test(ident)) continue;
+            if (box.querySelector('article, main, h1, h2')) continue;
+            var txt = (box.innerText || '').replace(/\\s+/g, ' ').trim();
+            if (txt.length === 0 || AD_LABEL_ONLY_PATTERN.test(txt)) {
+              hideNode(box);
+            }
+          }
+        } catch (e) {}
+      }
+
+      sweepPage();
+      setTimeout(sweepPage, 400);
+      setTimeout(sweepPage, 1400);
+
+      if (typeof MutationObserver !== 'undefined' && document.body) {
+        var timer = null;
+        var observer = new MutationObserver(function() {
+          if (timer) return;
+          timer = setTimeout(function() {
+            timer = null;
+            sweepPage();
+          }, 300);
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+        setTimeout(function() {
+          observer.disconnect();
+        }, 8000);
+      }
+    })();
+  """
+
   private func applyContentRuleList(_ ruleList: WKContentRuleList?) {
     let controller = webView.configuration.userContentController
     controller.removeAllContentRuleLists()
+    controller.removeAllUserScripts()
     if let ruleList {
       controller.add(ruleList)
+    }
+    if adBlockEnabled {
+      let script = WKUserScript(
+        source: Self.cosmeticAdBlockUserScriptSource,
+        injectionTime: .atDocumentEnd,
+        forMainFrameOnly: true
+      )
+      controller.addUserScript(script)
     }
   }
 
@@ -586,7 +738,10 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
           'iframe[src*="nend"]'
         ].join(',');
         var hiddenNodes = document.querySelectorAll(selectors).length;
-        return stripped + hiddenNodes;
+        var dynamicHidden = typeof window.__musubiDynamicBlockedCount === 'number'
+          ? window.__musubiDynamicBlockedCount
+          : 0;
+        return stripped + hiddenNodes + dynamicHidden;
       } catch (e) {
         return 0;
       }
