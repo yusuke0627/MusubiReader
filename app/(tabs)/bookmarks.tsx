@@ -1,4 +1,3 @@
-import { type Href, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -13,6 +12,7 @@ import {
 import { ArticleRow } from '../../src/components/ArticleRow';
 import { normalizeText } from '../../src/domain/curation';
 import type { Article } from '../../src/domain/types';
+import { useOpenArticle } from '../../src/hooks/use-open-article';
 import { useAppData } from '../../src/state/app-context';
 import { useThemeColors } from '../../src/theme/tokens';
 
@@ -21,7 +21,6 @@ const FOLDER_FILTER_UNFILED = '__UNFILED__';
 const UNDO_TOAST_DURATION_MS = 5000;
 
 export default function BookmarksScreen() {
-  const router = useRouter();
   const colors = useThemeColors();
   const {
     isReady,
@@ -136,12 +135,7 @@ export default function BookmarksScreen() {
     });
   }, [bookmarks, query, selectedFolderFilter, folderNameById]);
 
-  const handleOpenArticle = useCallback(
-    (article: Article) => {
-      router.push(`/article/${article.id}` as Href);
-    },
-    [router]
-  );
+  const handleOpenArticle = useOpenArticle();
 
   const handleToggleSave = useCallback(
     (article: Article) => {

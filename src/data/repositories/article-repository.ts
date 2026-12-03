@@ -124,46 +124,54 @@ export class ArticleRepository {
       return;
     }
 
-    await this.db.withTransactionAsync(async () => {
-      for (const item of items) {
-        await this.db.runAsync(
-          `INSERT INTO articles (
-             id, pack_id, site_id, site_name, category, title, url, summary,
-             tags_json, published_at, fetched_at, is_saved, is_read, is_prefetched
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(id) DO UPDATE SET
-             pack_id = excluded.pack_id,
-             site_id = excluded.site_id,
-             site_name = excluded.site_name,
-             category = excluded.category,
-             title = excluded.title,
-             url = excluded.url,
-             summary = excluded.summary,
-             tags_json = excluded.tags_json,
-             published_at = excluded.published_at,
-             fetched_at = excluded.fetched_at,
-             is_saved = MAX(articles.is_saved, excluded.is_saved),
-             is_read = MAX(articles.is_read, excluded.is_read),
-             is_prefetched = MAX(articles.is_prefetched, excluded.is_prefetched)`,
-          [
-            item.id,
-            item.packId,
-            item.siteId,
-            item.siteName,
-            item.category,
-            item.title,
-            item.url,
-            item.summary,
-            JSON.stringify(item.tags),
-            item.publishedAt,
-            item.fetchedAt,
-            toSqlBool(item.isSaved),
-            toSqlBool(item.isRead),
-            toSqlBool(item.isPrefetched ?? false),
-          ]
-        );
+    const chunks = chunkItems(items, 50);
+    for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex += 1) {
+      const chunk = chunks[chunkIndex];
+      await this.db.withTransactionAsync(async () => {
+        for (const item of chunk) {
+          await this.db.runAsync(
+            `INSERT INTO articles (
+               id, pack_id, site_id, site_name, category, title, url, summary,
+               tags_json, published_at, fetched_at, is_saved, is_read, is_prefetched
+             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+             ON CONFLICT(id) DO UPDATE SET
+               pack_id = excluded.pack_id,
+               site_id = excluded.site_id,
+               site_name = excluded.site_name,
+               category = excluded.category,
+               title = excluded.title,
+               url = excluded.url,
+               summary = excluded.summary,
+               tags_json = excluded.tags_json,
+               published_at = excluded.published_at,
+               fetched_at = excluded.fetched_at,
+               is_saved = MAX(articles.is_saved, excluded.is_saved),
+               is_read = MAX(articles.is_read, excluded.is_read),
+               is_prefetched = MAX(articles.is_prefetched, excluded.is_prefetched)`,
+            [
+              item.id,
+              item.packId,
+              item.siteId,
+              item.siteName,
+              item.category,
+              item.title,
+              item.url,
+              item.summary,
+              JSON.stringify(item.tags),
+              item.publishedAt,
+              item.fetchedAt,
+              toSqlBool(item.isSaved),
+              toSqlBool(item.isRead),
+              toSqlBool(item.isPrefetched ?? false),
+            ]
+          );
+        }
+      });
+      // Yield between write chunks so UI touch events and article reads are never starved during sync.
+      if (chunkIndex + 1 < chunks.length) {
+        await new Promise<void>((resolve) => setTimeout(resolve, 0));
       }
-    });
+    }
   }
 
   async listByPackAndCategory(

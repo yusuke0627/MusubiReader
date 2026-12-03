@@ -1,4 +1,3 @@
-import { type Href, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   FlatList,
@@ -12,6 +11,7 @@ import {
 import { ArticleRow } from '../../src/components/ArticleRow';
 import { MY_RSS_PACK_ID } from '../../src/domain/catalog-merge';
 import type { Article } from '../../src/domain/types';
+import { useOpenArticle } from '../../src/hooks/use-open-article';
 import { useAppData } from '../../src/state/app-context';
 import { useThemeColors } from '../../src/theme/tokens';
 
@@ -21,7 +21,6 @@ interface PickupDisplayItem {
 }
 
 export default function PickupScreen() {
-  const router = useRouter();
   const colors = useThemeColors();
   const {
     isReady,
@@ -73,12 +72,7 @@ export default function PickupScreen() {
     }
   }, [addInterestKeyword, keywordDraft]);
 
-  const handleOpenArticle = useCallback(
-    (article: Article) => {
-      router.push(`/article/${article.id}` as Href);
-    },
-    [router]
-  );
+  const handleOpenArticle = useOpenArticle();
 
   const handleToggleSave = useCallback(
     (article: Article) => {

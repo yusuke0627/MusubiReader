@@ -1,4 +1,3 @@
-import { type Href, useRouter } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -19,6 +18,7 @@ import { PREFETCH_BATCH_SIZE_OPTIONS } from '../../src/data/repositories/setting
 import { MY_RSS_PACK_ID } from '../../src/domain/catalog-merge';
 import { dedupeArticles } from '../../src/domain/dedupe';
 import type { Article } from '../../src/domain/types';
+import { useOpenArticle } from '../../src/hooks/use-open-article';
 import { useAppData } from '../../src/state/app-context';
 import { useThemeColors } from '../../src/theme/tokens';
 
@@ -31,7 +31,6 @@ const PREFETCH_BATCH_DESCRIPTIONS: Record<number, string> = {
 };
 
 export default function HomeScreen() {
-  const router = useRouter();
   const colors = useThemeColors();
   const {
     isReady,
@@ -280,12 +279,7 @@ export default function HomeScreen() {
     setSelectedCategory(ALL_CATEGORIES);
   }, []);
 
-  const handleOpenArticle = useCallback(
-    (article: Article) => {
-      router.push(`/article/${article.id}` as Href);
-    },
-    [router]
-  );
+  const handleOpenArticle = useOpenArticle();
 
   const handleToggleSave = useCallback(
     (article: Article) => {
