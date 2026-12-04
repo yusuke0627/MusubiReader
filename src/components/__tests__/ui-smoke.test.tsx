@@ -459,6 +459,15 @@ describe('MusubiReader UI smoke tests', () => {
       '5chまとめの最新ガジェット記事'
     );
 
+    // Switch to all-packs view ("すべて") -> combines enabled packs chronologically
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'pack-tab-__ALL__'));
+    });
+    await flushEffects();
+    text = extractAllText(root.container);
+    expect(text).toContain('ニュース雑談スレッドまとめ');
+    expect(text).toContain('ZennのExpo Router解説記事');
+
     // Switch to tech-jp pack
     await act(async () => {
       pressNode(findByTestId(root.container, 'pack-tab-tech-jp'));
