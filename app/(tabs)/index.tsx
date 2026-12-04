@@ -27,6 +27,8 @@ import { useAppData } from '../../src/state/app-context';
 import { useThemeColors } from '../../src/theme/tokens';
 import { perfLog, perfSpan } from '../../src/utils/perf-logger';
 
+export const HOME_PAGE_SIZE = 40;
+
 const PREFETCH_BATCH_DESCRIPTIONS: Record<number, string> = {
   10: 'サクッと短時間',
   20: 'ちょい外出',
@@ -107,6 +109,7 @@ export default function HomeScreen() {
   const [downloadedOnly, setDownloadedOnly] = useState(false);
   const [hideDuplicates, setHideDuplicates] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
+  const [visibleCount, setVisibleCount] = useState<number>(HOME_PAGE_SIZE);
   const manualFilterOverrideRef = useRef<boolean | null>(null);
   const lastNetworkTypeRef = useRef<string | undefined>(undefined);
 
@@ -203,6 +206,35 @@ export default function HomeScreen() {
   const handleToggleHideDuplicates = useCallback(() => {
     setHideDuplicates((prev) => !prev);
   }, []);
+
+  useEffect(() => {
+    setVisibleCount(HOME_PAGE_SIZE);
+  }, [
+    selectedPackId,
+    selectedCategory,
+    downloadedOnly,
+    hideDuplicates,
+    normalizedSearchQuery,
+  ]);
+
+  const visibleArticles = useMemo(
+    () => displayedArticles.slice(0, visibleCount),
+    [displayedArticles, visibleCount]
+  );
+
+  const remainingArticleCount = Math.max(
+    0,
+    displayedArticles.length - visibleArticles.length
+  );
+  const hasMoreArticles = remainingArticleCount > 0;
+
+  const handleLoadMoreOlder = useCallback(() => {
+    setVisibleCount((prev) =>
+      prev < displayedArticles.length
+        ? Math.min(displayedArticles.length, prev + HOME_PAGE_SIZE)
+        : prev
+    );
+  }, [displayedArticles.length]);
 
   const handleShowAllArticles = useCallback(() => {
     manualFilterOverrideRef.current = false;
@@ -690,15 +722,18 @@ export default function HomeScreen() {
       ) : null}
 
       <FlatList
-        data={displayedArticles}
+        testID="home-article-list"
+        data={visibleArticles}
         extraData={sessionReadIds}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={
-          displayedArticles.length === 0
+          visibleArticles.length === 0
             ? styles.emptyListContent
             : styles.listContent
         }
+        onEndReached={handleLoadMoreOlder}
+        onEndReachedThreshold={0.4}
         refreshControl={
           <RefreshControl
             refreshing={isPullRefreshing}
@@ -718,6 +753,36 @@ export default function HomeScreen() {
             onMuteSite={handleMuteSite}
           />
         )}
+        ListFooterComponent={
+          visibleArticles.length === 0 ? undefined : hasMoreArticles ? (
+            <Pressable
+              testID="home-load-more-footer"
+              accessibilityRole="button"
+              onPress={handleLoadMoreOlder}
+              style={[
+                styles.listFooterBtn,
+                {
+                  backgroundColor: colors.surface,
+                  borderColor: colors.border,
+                },
+              ]}
+            >
+              <Text
+                style={[styles.listFooterBtnText, { color: colors.accentText }]}
+              >
+                {`さらに古い記事を読み込む（残り${remainingArticleCount}件）`}
+              </Text>
+            </Pressable>
+          ) : displayedArticles.length > HOME_PAGE_SIZE ? (
+            <View testID="home-all-loaded-footer" style={styles.listFooterDone}>
+              <Text
+                style={[styles.listFooterDoneText, { color: colors.textMuted }]}
+              >
+                {`すべての記事を表示しました（全${displayedArticles.length}件）`}
+              </Text>
+            </View>
+          ) : undefined
+        }
         ListEmptyComponent={renderEmpty}
       />
 
@@ -1043,6 +1108,30 @@ const styles = StyleSheet.create({
   },
   listContent: {
     paddingVertical: 8,
+  },
+  listFooterBtn: {
+    marginHorizontal: 14,
+    marginTop: 8,
+    marginBottom: 16,
+    paddingVertical: 12,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listFooterBtnText: {
+    fontSize: 13,
+    fontWeight: '600',
+  },
+  listFooterDone: {
+    paddingVertical: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  listFooterDoneText: {
+    fontSize: 12,
+    fontWeight: '500',
   },
   emptyListContent: {
     flexGrow: 1,
