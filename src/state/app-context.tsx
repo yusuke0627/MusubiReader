@@ -50,6 +50,7 @@ import {
   syncAllFeeds,
   type SyncAllFeedsResult,
 } from '../services/sync-service';
+import { perfLog, perfSpan, startJsStallMonitor } from '../utils/perf-logger';
 
 export const FOREGROUND_SYNC_COOLDOWN_MS = 15 * 60 * 1000;
 
@@ -315,7 +316,8 @@ export function AppDataProvider({
   const [totalBlockedAds, setTotalBlockedAds] = useState<number>(0);
   const [dataVersion, setDataVersion] = useState(0);
 
-  const loadSnapshot = useCallback(async (rt: ResolvedRuntime) => {
+  const loadSnapshot = useCallback(async (rt: ResolvedRuntime, reason = 'unknown') => {
+    const done = perfSpan('loadSnapshot', reason);
     // Seed/load the effective catalog before concurrent repository reads so first-launch
     // initialization never races `getResolvedFeeds()` on an empty database.
     const effectiveCatalog = await rt.catalogRepo.getEffectiveCatalog();
@@ -359,6 +361,7 @@ export function AppDataProvider({
     setPrefetchBatchSizeState(batchSize);
     setTotalBlockedAds(blockedTotal);
     setDataVersion((v) => v + 1);
+    done(`feeds=${feeds.length} caches=${caches.length}`);
   }, []);
 
   const refreshNetworkState = useCallback(async () => {
@@ -403,15 +406,19 @@ export function AppDataProvider({
         setIsSyncing(true);
       }
       try {
+        const doneCatalog = perfSpan('syncNow.refreshCatalog');
         await rt.refreshCatalogFn(controller.signal);
+        doneCatalog();
         if (operationGenRef.current !== myGen || controller.signal.aborted) {
           return null;
         }
+        const doneSync = perfSpan('syncNow.syncFn');
         const result = await rt.syncFn(controller.signal);
+        doneSync(`fetched=${result.fetchedFeeds} new=${result.newArticles}`);
         if (operationGenRef.current !== myGen || controller.signal.aborted) {
           return null;
         }
-        await loadSnapshot(rt);
+        await loadSnapshot(rt, 'syncNow');
         if (
           mountedRef.current &&
           operationGenRef.current === myGen &&
@@ -503,6 +510,7 @@ export function AppDataProvider({
   );
 
   useEffect(() => {
+    const stopStallMonitor = startJsStallMonitor();
     mountedRef.current = true;
     let cancelled = false;
 
@@ -552,6 +560,7 @@ export function AppDataProvider({
     })();
 
     return () => {
+      stopStallMonitor();
       cancelled = true;
       mountedRef.current = false;
       if (readSnapshotTimerRef.current) {
@@ -666,19 +675,11 @@ export function AppDataProvider({
       if (!rt) {
         return;
       }
+      const doneRead = perfSpan('recordArticleRead', articleId);
       await rt.articleRepo.recordRead(articleId, category, rt.now());
-      if (readSnapshotTimerRef.current) {
-        clearTimeout(readSnapshotTimerRef.current);
-      }
-      // Defer full snapshot refresh until after the iOS push transition (~350ms) settles.
-      readSnapshotTimerRef.current = setTimeout(() => {
-        readSnapshotTimerRef.current = null;
-        if (mountedRef.current) {
-          void loadSnapshot(rt);
-        }
-      }, 350);
+      doneRead();
     },
-    [loadSnapshot]
+    []
   );
 
   const toggleSaved = useCallback(

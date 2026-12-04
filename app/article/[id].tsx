@@ -20,6 +20,7 @@ import {
 import type { Article } from '../../src/domain/types';
 import { useAppData } from '../../src/state/app-context';
 import { useThemeColors } from '../../src/theme/tokens';
+import { perfLog, perfSpan } from '../../src/utils/perf-logger';
 
 export const AUTO_SCROLL_SPEED_PRESETS = [
   { label: '0.5x', pointsPerSecond: 22 },
@@ -132,11 +133,13 @@ export default function ArticleReaderScreen() {
     setLoadError(null);
 
     (async () => {
+      const doneFetch = perfSpan('Reader.loadMeta', articleId);
       try {
         const [loadedArticle, cacheEntry] = await Promise.all([
           getArticleById(articleId),
           getCacheEntry(articleId),
         ]);
+        doneFetch(`found=${Boolean(loadedArticle)} cached=${Boolean(cacheEntry)}`);
         if (cancelled) {
           return;
         }
@@ -227,6 +230,7 @@ export default function ArticleReaderScreen() {
   }, [article]);
 
   const handleLoadStart = useCallback(() => {
+    perfLog('Reader.webViewStart', activeArticleIdRef.current);
     setIsLoadingWebView(true);
     setLoadError(null);
   }, []);
@@ -234,6 +238,10 @@ export default function ArticleReaderScreen() {
   const handleLoadEnd = useCallback(
     (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => {
       const payload = event.nativeEvent;
+      perfLog(
+        'Reader.webViewEnd',
+        `${activeArticleIdRef.current} ok=${payload.success} ms=${payload.durationMs ?? -1}`
+      );
       setIsLoadingWebView(false);
       setUsedOfflineFallback(Boolean(payload.usedOfflineFallback));
       setLastDurationMs(

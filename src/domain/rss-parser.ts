@@ -51,9 +51,51 @@ function detectEncoding(bytes: Uint8Array, contentType?: string): string {
   return 'utf-8';
 }
 
+export const MAX_ITEMS_PER_FEED = 50;
+
 const MAX_CONTENT_BLOCK_CHARS = 1200;
 const CONTENT_ENCODED_BLOCK_REGEX =
   /<content:encoded\b[^>]*>([\s\S]*?)<\/content:encoded>/gi;
+const ITEM_OR_ENTRY_CLOSE_REGEX = /<\/(item|entry)\s*>/gi;
+
+/**
+ * Slices oversized feeds (e.g. 1,000+ historical items in OpenAI News / gihyo.jp)
+ * right after the Nth `</item>` or `</entry>` BEFORE XML parsing so Hermes never
+ * stalls for seconds parsing years-old archive entries.
+ */
+function truncateFeedItemsBeforeParse(
+  xml: string,
+  maxItems: number = MAX_ITEMS_PER_FEED
+): string {
+  ITEM_OR_ENTRY_CLOSE_REGEX.lastIndex = 0;
+  let count = 0;
+  let lastTag = '';
+  let cutIndex = -1;
+  let match: RegExpExecArray | null;
+
+  while ((match = ITEM_OR_ENTRY_CLOSE_REGEX.exec(xml)) !== null) {
+    count += 1;
+    if (count === maxItems) {
+      lastTag = match[1].toLowerCase();
+      cutIndex = match.index + match[0].length;
+      break;
+    }
+  }
+
+  if (cutIndex === -1) {
+    return xml;
+  }
+
+  const head = xml.slice(0, cutIndex);
+  if (lastTag === 'entry') {
+    return `${head}</feed>`;
+  }
+  const rdfMatch = /<((?:rdf:)?RDF)\b/i.exec(head.slice(0, 1024));
+  if (rdfMatch) {
+    return `${head}</${rdfMatch[1]}>`;
+  }
+  return `${head}</channel></rss>`;
+}
 
 /**
  * Truncates oversized `<content:encoded>` HTML payloads (common in Japanese
@@ -321,7 +363,8 @@ export function parseFeedXml(rawXml: string): ParsedFeedItem[] {
   }
 
   try {
-    const compact = stripBloatedContentBlocks(trimmed);
+    const truncated = truncateFeedItemsBeforeParse(trimmed);
+    const compact = stripBloatedContentBlocks(truncated);
     const sanitized = sanitizeXml(compact);
     const parsed = xmlParser.parse(sanitized) as Record<string, unknown> | undefined;
     if (!parsed || typeof parsed !== 'object') {

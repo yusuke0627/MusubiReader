@@ -1,5 +1,5 @@
 import iconv from 'iconv-lite';
-import { parseFeedBytes, parseFeedXml } from '../rss-parser';
+import { MAX_ITEMS_PER_FEED, parseFeedBytes, parseFeedXml } from '../rss-parser';
 
 describe('parseFeedBytes', () => {
   test('parses RSS 2.0 items with title, url, summary, publishedAt, and categories', () => {
@@ -193,5 +193,26 @@ describe('parseFeedBytes', () => {
     expect(items[0].title).toBe('巨大content:encoded付きのまとめ記事');
     expect(items[0].url).toBe('https://example.com/livedoor/huge');
     expect(items[0].summary).toBe('短い要約テキスト');
+  });
+
+  test('parseFeedXml caps oversized feeds to MAX_ITEMS_PER_FEED newest items before parsing', () => {
+    const rawItems = Array.from(
+      { length: 200 },
+      (_, i) => `
+        <item>
+          <title>Archive Article ${i}</title>
+          <link>https://example.com/archive/${i}</link>
+          <description>Summary ${i}</description>
+          <pubDate>Thu, 04 Dec 2026 10:00:00 +0900</pubDate>
+        </item>`
+    ).join('');
+    const rss = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Huge Feed</title>${rawItems}</channel></rss>`;
+
+    const items = parseFeedXml(rss);
+    expect(items).toHaveLength(MAX_ITEMS_PER_FEED);
+    expect(items[0].title).toBe('Archive Article 0');
+    expect(items[MAX_ITEMS_PER_FEED - 1].title).toBe(
+      `Archive Article ${MAX_ITEMS_PER_FEED - 1}`
+    );
   });
 });
