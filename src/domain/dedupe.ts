@@ -232,7 +232,9 @@ export function dedupeArticles(
           list = [];
           bigramIndex.set(gram, list);
         }
-        list.push(clusterIdx);
+        if (list.length < 48) {
+          list.push(clusterIdx);
+        }
       }
     }
   };

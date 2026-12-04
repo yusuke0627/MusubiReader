@@ -21,6 +21,7 @@ import type { Article } from '../../src/domain/types';
 import { useOpenArticle } from '../../src/hooks/use-open-article';
 import { useAppData } from '../../src/state/app-context';
 import { useThemeColors } from '../../src/theme/tokens';
+import { perfLog, perfSpan } from '../../src/utils/perf-logger';
 
 const PREFETCH_BATCH_DESCRIPTIONS: Record<number, string> = {
   10: 'サクッと短時間',
@@ -157,7 +158,9 @@ export default function HomeScreen() {
     if (!hideDuplicates) {
       return { displayedArticles: filtered, hiddenDuplicateCount: 0 };
     }
+    const doneDedupe = perfSpan('Home.dedupe', `in=${filtered.length}`);
     const deduped = dedupeArticles(filtered, { cachedIds: cachedIdSet });
+    doneDedupe(`out=${deduped.articles.length} hidden=${deduped.hiddenCount}`);
     return {
       displayedArticles: deduped.articles,
       hiddenDuplicateCount: deduped.hiddenCount,
@@ -246,6 +249,10 @@ export default function HomeScreen() {
       return;
     }
     const requestId = ++loadRequestIdRef.current;
+    const doneLoad = perfSpan(
+      'Home.loadArticles',
+      `pack=${selectedPackId} cat=${selectedCategory}`
+    );
     setIsLoadingArticles(true);
     try {
       const categoryArg =
@@ -254,6 +261,7 @@ export default function HomeScreen() {
         selectedPackId,
         categoryArg
       );
+      doneLoad(`rows=${items.length}`);
       if (loadRequestIdRef.current === requestId) {
         setArticles(items);
       }
@@ -275,11 +283,19 @@ export default function HomeScreen() {
   }, [loadArticles, dataVersion]);
 
   const handleSelectPack = useCallback((packId: string) => {
+    perfLog('Home.tapPack', packId);
     setSelectedPackId(packId);
     setSelectedCategory(ALL_CATEGORIES);
   }, []);
 
-  const handleOpenArticle = useOpenArticle();
+  const openArticle = useOpenArticle();
+  const handleOpenArticle = useCallback(
+    (article: Article) => {
+      perfLog('Home.tapArticle', `${article.id} (${article.siteName})`);
+      openArticle(article);
+    },
+    [openArticle]
+  );
 
   const handleToggleSave = useCallback(
     (article: Article) => {

@@ -2,8 +2,9 @@ import type { ArticleRepository } from '../data/repositories/article-repository'
 import type { CatalogRepository } from '../data/repositories/catalog-repository';
 import type { SettingsRepository } from '../data/repositories/settings-repository';
 import { curatePickupArticles } from '../domain/curation';
-import { parseFeedBytes } from '../domain/rss-parser';
+import { parseFeedBytes, parseFeedXml } from '../domain/rss-parser';
 import type { Article, ResolvedFeed } from '../domain/types';
+import { perfLog, perfSpan } from '../utils/perf-logger';
 import {
   DEFAULT_FETCH_CONCURRENCY,
   DEFAULT_FETCH_TIMEOUT_MS,
@@ -337,6 +338,9 @@ function createSerializedParseScheduler() {
   };
 }
 
+const NON_UTF8_CHARSET_REGEX =
+  /charset\s*=\s*["']?(?:shift[-_]?jis|sjis|ms932|cp932|windows-31j|euc[-_]?jp|iso-2022-jp)/i;
+
 async function fetchAndParseFeed(
   feed: ResolvedFeed,
   fetcher: typeof fetch,
@@ -359,14 +363,49 @@ async function fetchAndParseFeed(
       return { ok: false, feed, items: [] };
     }
 
-    const buffer = await response.arrayBuffer();
-    if (signal?.aborted) {
-      return { ok: false, feed, items: [] };
-    }
     const contentType = response.headers.get('content-type') ?? undefined;
-    const items = await scheduleParse(signal, () =>
-      parseFeedBytes(new Uint8Array(buffer), contentType)
-    );
+    const useNativeText =
+      typeof response.text === 'function' &&
+      (!contentType || !NON_UTF8_CHARSET_REGEX.test(contentType));
+
+    let items: ReturnType<typeof parseFeedBytes> | null;
+    if (useNativeText) {
+      // Native response.text() decodes UTF-8 off the JS thread on iOS, avoiding FileReader/iconv stalls.
+      const rawXml = await response.text();
+      if (signal?.aborted) {
+        return { ok: false, feed, items: [] };
+      }
+      items = await scheduleParse(signal, () => {
+        const t0 = Date.now();
+        const parsed = parseFeedXml(rawXml);
+        const dt = Date.now() - t0;
+        if (dt >= 150) {
+          perfLog(
+            'sync.slowParse',
+            `${feed.siteId} (${feed.name}) len=${rawXml.length} items=${parsed.length} ${dt}ms`
+          );
+        }
+        return parsed;
+      });
+    } else {
+      const buffer = await response.arrayBuffer();
+      if (signal?.aborted) {
+        return { ok: false, feed, items: [] };
+      }
+      items = await scheduleParse(signal, () => {
+        const t0 = Date.now();
+        const parsed = parseFeedBytes(new Uint8Array(buffer), contentType);
+        const dt = Date.now() - t0;
+        if (dt >= 150) {
+          perfLog(
+            'sync.slowParseBytes',
+            `${feed.siteId} (${feed.name}) bytes=${buffer.byteLength} items=${parsed.length} ${dt}ms`
+          );
+        }
+        return parsed;
+      });
+    }
+
     if (!items || signal?.aborted) {
       return { ok: false, feed, items: [] };
     }
@@ -421,6 +460,7 @@ export async function syncAllFeeds(
   const concurrency = deps.concurrency ?? DEFAULT_FETCH_CONCURRENCY;
   const timeoutMs = deps.timeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
 
+  const doneLoadExisting = perfSpan('sync.loadExisting');
   const [resolvedFeeds, existingArticles, keywords, ngWords, overrides, customFeeds] =
     await Promise.all([
       deps.catalogRepo.getResolvedFeeds(),
@@ -430,6 +470,7 @@ export async function syncAllFeeds(
       deps.settingsRepo.listFeedOverrides(),
       deps.settingsRepo.listCustomFeeds(),
     ]);
+  doneLoadExisting(`feeds=${resolvedFeeds.length} existing=${existingArticles.length}`);
 
   const existingById = new Map<string, Article>();
   for (const article of existingArticles) {
@@ -525,9 +566,25 @@ export async function syncAllFeeds(
   const newlyInserted = allFetchedArticles.filter(
     (article) => !existingById.has(article.id)
   );
+  const articlesToUpsert = allFetchedArticles.filter((article) => {
+    const existing = existingById.get(article.id);
+    if (!existing) {
+      return true;
+    }
+    return (
+      existing.title !== article.title ||
+      existing.summary !== article.summary ||
+      existing.publishedAt !== article.publishedAt ||
+      existing.category !== article.category ||
+      existing.siteName !== article.siteName ||
+      existing.packId !== article.packId
+    );
+  });
 
-  if (allFetchedArticles.length > 0) {
-    await deps.articleRepo.upsertArticles(allFetchedArticles);
+  if (articlesToUpsert.length > 0) {
+    const doneUpsert = perfSpan('sync.upsertArticles', `rows=${articlesToUpsert.length}`);
+    await deps.articleRepo.upsertArticles(articlesToUpsert);
+    doneUpsert();
   }
 
   const curatedNew = curatePickupArticles(

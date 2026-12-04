@@ -1,5 +1,5 @@
 import iconv from 'iconv-lite';
-import { parseFeedBytes } from '../rss-parser';
+import { MAX_ITEMS_PER_FEED, parseFeedBytes, parseFeedXml } from '../rss-parser';
 
 describe('parseFeedBytes', () => {
   test('parses RSS 2.0 items with title, url, summary, publishedAt, and categories', () => {
@@ -170,5 +170,49 @@ describe('parseFeedBytes', () => {
         categories: [],
       },
     ]);
+  });
+
+  test('parseFeedXml strips oversized content:encoded payloads cleanly without losing title or summary', () => {
+    const hugeBody = '<p>レス本文テキスト</p>'.repeat(5000);
+    const rdf = `<?xml version="1.0" encoding="UTF-8"?>
+      <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+               xmlns="http://purl.org/rss/1.0/"
+               xmlns:content="http://purl.org/rss/1.0/modules/content/"
+               xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <item>
+          <title>巨大content:encoded付きのまとめ記事</title>
+          <link>https://example.com/livedoor/huge</link>
+          <description>短い要約テキスト</description>
+          <content:encoded><![CDATA[${hugeBody}]]></content:encoded>
+          <dc:date>2026-12-04T10:00:00+09:00</dc:date>
+        </item>
+      </rdf:RDF>`;
+
+    const items = parseFeedXml(rdf);
+    expect(items).toHaveLength(1);
+    expect(items[0].title).toBe('巨大content:encoded付きのまとめ記事');
+    expect(items[0].url).toBe('https://example.com/livedoor/huge');
+    expect(items[0].summary).toBe('短い要約テキスト');
+  });
+
+  test('parseFeedXml caps oversized feeds to MAX_ITEMS_PER_FEED newest items before parsing', () => {
+    const rawItems = Array.from(
+      { length: 200 },
+      (_, i) => `
+        <item>
+          <title>Archive Article ${i}</title>
+          <link>https://example.com/archive/${i}</link>
+          <description>Summary ${i}</description>
+          <pubDate>Thu, 04 Dec 2026 10:00:00 +0900</pubDate>
+        </item>`
+    ).join('');
+    const rss = `<?xml version="1.0" encoding="UTF-8"?><rss version="2.0"><channel><title>Huge Feed</title>${rawItems}</channel></rss>`;
+
+    const items = parseFeedXml(rss);
+    expect(items).toHaveLength(MAX_ITEMS_PER_FEED);
+    expect(items[0].title).toBe('Archive Article 0');
+    expect(items[MAX_ITEMS_PER_FEED - 1].title).toBe(
+      `Archive Article ${MAX_ITEMS_PER_FEED - 1}`
+    );
   });
 });

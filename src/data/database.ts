@@ -161,6 +161,8 @@ CREATE TABLE IF NOT EXISTS bookmark_folders (
  * Applies idempotent schema migrations and enables SQLite foreign keys.
  */
 export async function runMigrations(db: SQLiteDatabaseLike): Promise<void> {
+  await db.execAsync('PRAGMA journal_mode = WAL;');
+  await db.execAsync('PRAGMA busy_timeout = 5000;');
   await db.execAsync('PRAGMA foreign_keys = ON;');
   await db.withTransactionAsync(async () => {
     await db.execAsync(MIGRATION_V1_SQL);

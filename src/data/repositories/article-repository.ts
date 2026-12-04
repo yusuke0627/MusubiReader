@@ -176,18 +176,23 @@ export class ArticleRepository {
 
   async listByPackAndCategory(
     packId: string,
-    category?: string
+    category?: string,
+    limit: number = 400
   ): Promise<Article[]> {
+    const safeLimit = Math.max(1, Math.floor(limit));
     const sql =
       category !== undefined
         ? `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
            WHERE pack_id = ? AND category = ?
-           ORDER BY published_at DESC, fetched_at DESC, id ASC`
+           ORDER BY published_at DESC, fetched_at DESC, id ASC
+           LIMIT ?`
         : `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
            WHERE pack_id = ?
-           ORDER BY published_at DESC, fetched_at DESC, id ASC`;
+           ORDER BY published_at DESC, fetched_at DESC, id ASC
+           LIMIT ?`;
 
-    const params = category !== undefined ? [packId, category] : [packId];
+    const params =
+      category !== undefined ? [packId, category, safeLimit] : [packId, safeLimit];
     const [rows, blocking] = await Promise.all([
       this.db.getAllAsync<ArticleRow>(sql, params),
       this.loadBlockingContext(),
