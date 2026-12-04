@@ -45,7 +45,7 @@ export function formatRelativeTime(
 /**
  * Calm, readable article card with explicit Japanese labels and a safe action menu.
  */
-export function ArticleRow({
+export const ArticleRow = React.memo(function ArticleRow({
   article,
   matchedKeywords,
   onPress,
@@ -294,7 +294,7 @@ export function ArticleRow({
       ) : null}
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   card: {

@@ -187,6 +187,8 @@ function diceFromPrecomputed(a: KeptEntry, b: KeptEntry): number {
 
 /**
  * Deduplicates an ordered article list by canonical URL and 2-gram title similarity.
+ * Uses O(1) URL/title maps and an inverted bigram index so large feeds (1,000+ rows)
+ * deduplicate in a few milliseconds without blocking the JS thread.
  * Preserves list order and prioritizes saved > prefetched > unread > newest articles.
  * Saved articles are never hidden by another duplicate.
  */
@@ -201,7 +203,39 @@ export function dedupeArticles(
   const threshold =
     options.similarityThreshold ?? DEFAULT_TITLE_SIMILARITY_THRESHOLD;
   const kept: KeptEntry[] = [];
+  const urlToCluster = new Map<string, number>();
+  const exactTitleToCluster = new Map<string, number>();
+  const bigramIndex = new Map<string, number[]>();
+  const indexedBigramsPerCluster: Array<Set<string>> = [];
   let hiddenCount = 0;
+
+  const indexClusterEntry = (clusterIdx: number, entry: KeptEntry) => {
+    for (const u of entry.urls) {
+      urlToCluster.set(u, clusterIdx);
+    }
+    if (entry.normalizedTitle && !exactTitleToCluster.has(entry.normalizedTitle)) {
+      exactTitleToCluster.set(entry.normalizedTitle, clusterIdx);
+    }
+    if (entry.charLength >= 6) {
+      let seen = indexedBigramsPerCluster[clusterIdx];
+      if (!seen) {
+        seen = new Set<string>();
+        indexedBigramsPerCluster[clusterIdx] = seen;
+      }
+      for (const gram of entry.bigrams.counts.keys()) {
+        if (seen.has(gram)) {
+          continue;
+        }
+        seen.add(gram);
+        let list = bigramIndex.get(gram);
+        if (!list) {
+          list = [];
+          bigramIndex.set(gram, list);
+        }
+        list.push(clusterIdx);
+      }
+    }
+  };
 
   for (const article of articles) {
     const normalizedUrl = normalizeArticleUrl(article.url);
@@ -219,28 +253,74 @@ export function dedupeArticles(
     };
 
     let matchedIndex = -1;
-    for (let i = 0; i < kept.length; i += 1) {
-      const existing = kept[i];
-      const sameUrl =
-        Boolean(normalizedUrl) && existing.urls.has(normalizedUrl);
-      const similarTitle =
-        !sameUrl && diceFromPrecomputed(entry, existing) >= threshold;
 
-      if (sameUrl || similarTitle) {
-        matchedIndex = i;
-        break;
+    // 1. O(1) canonical URL match
+    if (normalizedUrl) {
+      const byUrl = urlToCluster.get(normalizedUrl);
+      if (byUrl !== undefined) {
+        matchedIndex = byUrl;
       }
     }
 
+    // 2. O(1) exact normalized title match
+    if (matchedIndex === -1 && normalizedTitle) {
+      const byTitle = exactTitleToCluster.get(normalizedTitle);
+      if (byTitle !== undefined) {
+        matchedIndex = byTitle;
+      }
+    }
+
+    // 3. Inverted bigram index candidate lookup (exact mathematical lower bound)
+    if (matchedIndex === -1 && entry.charLength >= 6 && entry.bigrams.total > 0) {
+      const candidateHits = new Map<number, number>();
+      for (const [gram, countA] of entry.bigrams.counts.entries()) {
+        const postings = bigramIndex.get(gram);
+        if (!postings) {
+          continue;
+        }
+        for (let p = 0; p < postings.length; p += 1) {
+          const clusterIdx = postings[p];
+          candidateHits.set(
+            clusterIdx,
+            (candidateHits.get(clusterIdx) ?? 0) + countA
+          );
+        }
+      }
+
+      // Necessary condition: 2 * inter / (totalA + minTotalB) >= threshold, minTotalB >= 5
+      const minOverlap = Math.max(
+        1,
+        Math.ceil((threshold * (entry.bigrams.total + 5)) / 2)
+      );
+
+      let bestCluster = -1;
+      for (const [clusterIdx, hits] of candidateHits.entries()) {
+        if (hits < minOverlap) {
+          continue;
+        }
+        if (bestCluster !== -1 && clusterIdx >= bestCluster) {
+          continue;
+        }
+        if (diceFromPrecomputed(entry, kept[clusterIdx]) >= threshold) {
+          bestCluster = clusterIdx;
+        }
+      }
+      matchedIndex = bestCluster;
+    }
+
     if (matchedIndex === -1) {
+      const newIndex = kept.length;
       kept.push(entry);
+      indexClusterEntry(newIndex, entry);
       continue;
     }
 
     const existing = kept[matchedIndex];
     // Never hide a saved article behind another duplicate.
     if (article.isSaved && existing.article.isSaved) {
+      const newIndex = kept.length;
       kept.push(entry);
+      indexClusterEntry(newIndex, entry);
       continue;
     }
 
@@ -250,8 +330,10 @@ export function dedupeArticles(
         entry.urls.add(prevUrl);
       }
       kept[matchedIndex] = entry;
+      indexClusterEntry(matchedIndex, entry);
     } else if (normalizedUrl) {
       existing.urls.add(normalizedUrl);
+      urlToCluster.set(normalizedUrl, matchedIndex);
     }
   }
 

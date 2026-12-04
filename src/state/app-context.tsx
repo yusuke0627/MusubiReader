@@ -281,6 +281,7 @@ export function AppDataProvider({
   const prefetchAbortRef = useRef<AbortController | null>(null);
   const operationGenRef = useRef(0);
   const pendingResyncRef = useRef(false);
+  const readSnapshotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastSyncAttemptAtRef = useRef<number>(0);
   const appStateRef = useRef<AppStateStatus>(
     (AppState?.currentState as AppStateStatus | undefined) ?? 'active'
@@ -553,6 +554,10 @@ export function AppDataProvider({
     return () => {
       cancelled = true;
       mountedRef.current = false;
+      if (readSnapshotTimerRef.current) {
+        clearTimeout(readSnapshotTimerRef.current);
+        readSnapshotTimerRef.current = null;
+      }
     };
   }, [
     runtimeOverrides,
@@ -662,7 +667,16 @@ export function AppDataProvider({
         return;
       }
       await rt.articleRepo.recordRead(articleId, category, rt.now());
-      await loadSnapshot(rt);
+      if (readSnapshotTimerRef.current) {
+        clearTimeout(readSnapshotTimerRef.current);
+      }
+      // Defer full snapshot refresh until after the iOS push transition (~350ms) settles.
+      readSnapshotTimerRef.current = setTimeout(() => {
+        readSnapshotTimerRef.current = null;
+        if (mountedRef.current) {
+          void loadSnapshot(rt);
+        }
+      }, 350);
     },
     [loadSnapshot]
   );

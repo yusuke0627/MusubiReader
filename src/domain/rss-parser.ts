@@ -93,11 +93,28 @@ function extractText(value: unknown): string {
   return '';
 }
 
+const MAX_SUMMARY_SOURCE_CHARS = 800;
+
+function decodeTextBytes(bytes: Uint8Array, encoding: string): string {
+  if (encoding === 'utf-8' && typeof TextDecoder !== 'undefined') {
+    try {
+      return new TextDecoder('utf-8').decode(bytes);
+    } catch {
+      // Fall through to iconv-lite on environments without utf-8 TextDecoder support.
+    }
+  }
+  return iconv.decode(bytes, encoding);
+}
+
 function decodeHtmlText(raw: string): string {
   if (!raw) {
     return '';
   }
-  const stripped = raw.replace(HTML_TAG_REGEX, ' ');
+  const bounded =
+    raw.length > MAX_SUMMARY_SOURCE_CHARS
+      ? raw.slice(0, MAX_SUMMARY_SOURCE_CHARS)
+      : raw;
+  const stripped = bounded.replace(HTML_TAG_REGEX, ' ');
   const decoded = stripped
     .replace(/&(?:nbsp|amp|lt|gt|quot|apos|#39);/gi, (entity) => {
       return HTML_NAMED_ENTITIES[entity.toLowerCase()] ?? entity;
@@ -279,7 +296,7 @@ export function parseFeedBytes(bytes: Uint8Array, contentType?: string): ParsedF
 
   try {
     const encoding = detectEncoding(bytes, contentType);
-    const decoded = iconv.decode(bytes, encoding).trim();
+    const decoded = decodeTextBytes(bytes, encoding).trim();
     if (!decoded || !decoded.includes('<')) {
       return [];
     }

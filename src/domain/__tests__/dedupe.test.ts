@@ -123,4 +123,29 @@ describe('dedupe domain helpers', () => {
     expect(result.hiddenCount).toBe(0);
     expect(result.articles.map((a) => a.id)).toEqual(['s-1', 's-2']);
   });
+
+  test('dedupeArticles scales cleanly to 1,500 distinct articles without blocking', () => {
+    const alphabet = 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん';
+    const largeList = Array.from({ length: 1500 }, (_, i) => {
+      let state = (i + 1) * 2654435761;
+      let title = '';
+      for (let c = 0; c < 24; c += 1) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        title += alphabet[state % alphabet.length];
+      }
+      return makeArticle({
+        id: `perf-${i}`,
+        url: `https://example.com/perf/${i}`,
+        title,
+        publishedAt: 1_700_000_000_000 - i * 1000,
+      });
+    });
+
+    const startMs = Date.now();
+    const result = dedupeArticles(largeList);
+    const elapsedMs = Date.now() - startMs;
+
+    expect(result.articles.length).toBeGreaterThan(1400);
+    expect(elapsedMs).toBeLessThan(1500);
+  });
 });

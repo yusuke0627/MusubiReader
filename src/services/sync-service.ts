@@ -311,11 +311,38 @@ interface FeedFetchOutcome {
   items: ReturnType<typeof parseFeedBytes>;
 }
 
+const FRAME_YIELD_MS = 16;
+
+function createSerializedParseScheduler() {
+  let tail: Promise<void> = Promise.resolve();
+  return async function scheduleParse<T>(
+    signal: AbortSignal | undefined,
+    work: () => T
+  ): Promise<T | null> {
+    let result: T | null = null;
+    const run = tail.then(async () => {
+      if (signal?.aborted) {
+        return;
+      }
+      // Give the UI thread a full frame before synchronous XML parsing so taps open immediately.
+      await new Promise<void>((resolve) => setTimeout(resolve, FRAME_YIELD_MS));
+      if (signal?.aborted) {
+        return;
+      }
+      result = work();
+    });
+    tail = run.catch(() => {});
+    await run;
+    return result;
+  };
+}
+
 async function fetchAndParseFeed(
   feed: ResolvedFeed,
   fetcher: typeof fetch,
   timeoutMs: number,
-  signal?: AbortSignal
+  signal: AbortSignal | undefined,
+  scheduleParse: ReturnType<typeof createSerializedParseScheduler>
 ): Promise<FeedFetchOutcome> {
   if (signal?.aborted) {
     return { ok: false, feed, items: [] };
@@ -336,13 +363,13 @@ async function fetchAndParseFeed(
     if (signal?.aborted) {
       return { ok: false, feed, items: [] };
     }
-    // Yield to the event loop before synchronous XML parsing so touch/cancel events stay responsive.
-    await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    if (signal?.aborted) {
+    const contentType = response.headers.get('content-type') ?? undefined;
+    const items = await scheduleParse(signal, () =>
+      parseFeedBytes(new Uint8Array(buffer), contentType)
+    );
+    if (!items || signal?.aborted) {
       return { ok: false, feed, items: [] };
     }
-    const contentType = response.headers.get('content-type') ?? undefined;
-    const items = parseFeedBytes(new Uint8Array(buffer), contentType);
     return { ok: true, feed, items };
   } catch {
     return { ok: false, feed, items: [] };
@@ -430,10 +457,12 @@ export async function syncAllFeeds(
     (feed) => feed.enabled && !feed.muted && !mutedSiteIds.has(feed.siteId)
   );
 
+  const scheduleParse = createSerializedParseScheduler();
   const outcomes = await mapWithConcurrency(
     activeFeeds,
     concurrency,
-    (feed) => fetchAndParseFeed(feed, fetcher, timeoutMs, deps.signal),
+    (feed) =>
+      fetchAndParseFeed(feed, fetcher, timeoutMs, deps.signal, scheduleParse),
     deps.signal
   );
 

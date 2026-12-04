@@ -470,10 +470,13 @@ describe('MusubiReader UI smoke tests', () => {
     expect(text).toContain('ZennのExpo Router解説記事');
     expect(text).not.toContain('5chまとめの最新ガジェット記事');
 
-    // Tapping article navigates to /article/[id]
+    // Tapping article rapidly 3 times only pushes once (prevents duplicate WebView stack)
     await act(async () => {
       pressNode(findByTestId(root.container, 'article-row-art-tech-1'));
+      pressNode(findByTestId(root.container, 'article-row-art-tech-1'));
+      pressNode(findByTestId(root.container, 'article-row-art-tech-1'));
     });
+    expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith('/article/art-tech-1');
 
     await act(async () => {
