@@ -115,6 +115,7 @@ export interface AppDataContextValue {
   prefetchBatchSize: number;
   totalBlockedAds: number;
   dataVersion: number;
+  sessionReadIds: ReadonlySet<string>;
   refreshSnapshot: () => Promise<void>;
   refreshNetworkState: () => Promise<void>;
   syncNow: () => Promise<SyncAllFeedsResult | null>;
@@ -315,6 +316,9 @@ export function AppDataProvider({
   );
   const [totalBlockedAds, setTotalBlockedAds] = useState<number>(0);
   const [dataVersion, setDataVersion] = useState(0);
+  const [sessionReadIds, setSessionReadIds] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
 
   const loadSnapshot = useCallback(async (rt: ResolvedRuntime, reason = 'unknown') => {
     const done = perfSpan('loadSnapshot', reason);
@@ -674,6 +678,16 @@ export function AppDataProvider({
       const rt = runtimeRef.current;
       if (!rt) {
         return;
+      }
+      if (mountedRef.current) {
+        setSessionReadIds((prev) => {
+          if (prev.has(articleId)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.add(articleId);
+          return next;
+        });
       }
       const doneRead = perfSpan('recordArticleRead', articleId);
       await rt.articleRepo.recordRead(articleId, category, rt.now());
@@ -1048,6 +1062,7 @@ export function AppDataProvider({
       prefetchBatchSize,
       totalBlockedAds,
       dataVersion,
+      sessionReadIds,
       refreshSnapshot,
       refreshNetworkState,
       syncNow,
@@ -1097,6 +1112,7 @@ export function AppDataProvider({
       prefetchBatchSize,
       totalBlockedAds,
       dataVersion,
+      sessionReadIds,
       refreshSnapshot,
       refreshNetworkState,
       syncNow,
