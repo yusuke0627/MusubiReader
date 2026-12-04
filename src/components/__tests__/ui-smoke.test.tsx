@@ -1966,4 +1966,84 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
     close();
   });
+
+  test('HomeScreen paginates older articles (40 initially) and loads more on scroll reach end', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+    await catalogRepo.getEffectiveCatalog();
+
+    const alphabet = 'あいうえおかきくけこさしすせそたちつてとなにぬねのはひふへほまみむめもやゆよらりるれろわをん';
+    const manyArticles = Array.from({ length: 45 }, (_, i) => {
+      let state = (i + 1) * 2654435761;
+      let suffix = '';
+      for (let c = 0; c < 14; c += 1) {
+        state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+        suffix += alphabet[state % alphabet.length];
+      }
+      return makeSampleArticle({
+        id: `page-${i}`,
+        title: `記事番号${i}_${suffix}`,
+        url: `https://example.com/page/${i}`,
+        publishedAt: 1_700_000_000_000 - i * 60_000,
+      });
+    });
+    await articleRepo.upsertArticles(manyArticles);
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 0,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <HomeScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    // Initially renders 40 newest articles and footer showing 5 remaining older articles
+    expect(
+      extractAllText(findByTestId(root.container, 'home-load-more-footer'))
+    ).toContain('残り5件');
+
+    // Trigger FlatList onEndReached (or tap load-more footer) -> loads remaining 5 older articles
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-load-more-footer'));
+    });
+    expect(queryByTestId(root.container, 'home-load-more-footer')).toBeNull();
+    expect(
+      extractAllText(findByTestId(root.container, 'home-all-loaded-footer'))
+    ).toContain('全45件');
+
+    await act(async () => {
+      root.unmount();
+    });
+    await flushEffects();
+    close();
+  });
 });
