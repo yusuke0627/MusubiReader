@@ -51,6 +51,31 @@ function detectEncoding(bytes: Uint8Array, contentType?: string): string {
   return 'utf-8';
 }
 
+const MAX_CONTENT_BLOCK_CHARS = 1200;
+const CONTENT_ENCODED_BLOCK_REGEX =
+  /<content:encoded\b[^>]*>([\s\S]*?)<\/content:encoded>/gi;
+
+/**
+ * Truncates oversized `<content:encoded>` HTML payloads (common in Japanese
+ * Livedoor/matome RDF feeds, often 50KB+ per item) before XML parsing so
+ * `fast-xml-parser` only processes lightweight metadata and short summaries.
+ */
+function stripBloatedContentBlocks(xml: string): string {
+  if (!xml.includes('content:encoded')) {
+    return xml;
+  }
+  return xml.replace(CONTENT_ENCODED_BLOCK_REGEX, (fullMatch, inner: string) => {
+    if (fullMatch.length <= MAX_CONTENT_BLOCK_CHARS) {
+      return fullMatch;
+    }
+    const cleaned = inner
+      .replace(/<!\[CDATA\[/g, '')
+      .replace(/\]\]>/g, '')
+      .slice(0, MAX_SUMMARY_SOURCE_CHARS);
+    return `<content:encoded><![CDATA[${cleaned}]]></content:encoded>`;
+  });
+}
+
 function sanitizeXml(xml: string): string {
   return xml
     .split(CDATA_SPLIT_REGEX)
@@ -285,23 +310,19 @@ function normalizeAtomEntries(rawEntries: unknown): ParsedFeedItem[] {
 }
 
 /**
- * Parses RSS 1.0 (RDF), RSS 2.0, or Atom bytes into normalized feed items.
- * Handles Japanese charsets (UTF-8, Shift_JIS, EUC-JP), bare ampersands,
- * and returns an empty array on unrecoverable input without throwing.
+ * Parses an already-decoded RSS 1.0 (RDF), RSS 2.0, or Atom XML string.
+ * Strips oversized `<content:encoded>` payloads prior to parsing for fast
+ * main-thread execution on mobile JS engines (Hermes).
  */
-export function parseFeedBytes(bytes: Uint8Array, contentType?: string): ParsedFeedItem[] {
-  if (!bytes || bytes.length === 0) {
+export function parseFeedXml(rawXml: string): ParsedFeedItem[] {
+  const trimmed = rawXml?.trim();
+  if (!trimmed || !trimmed.includes('<')) {
     return [];
   }
 
   try {
-    const encoding = detectEncoding(bytes, contentType);
-    const decoded = decodeTextBytes(bytes, encoding).trim();
-    if (!decoded || !decoded.includes('<')) {
-      return [];
-    }
-
-    const sanitized = sanitizeXml(decoded);
+    const compact = stripBloatedContentBlocks(trimmed);
+    const sanitized = sanitizeXml(compact);
     const parsed = xmlParser.parse(sanitized) as Record<string, unknown> | undefined;
     if (!parsed || typeof parsed !== 'object') {
       return [];
@@ -327,6 +348,25 @@ export function parseFeedBytes(bytes: Uint8Array, contentType?: string): ParsedF
     }
 
     return [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * Parses RSS 1.0 (RDF), RSS 2.0, or Atom bytes into normalized feed items.
+ * Handles Japanese charsets (UTF-8, Shift_JIS, EUC-JP), bare ampersands,
+ * and returns an empty array on unrecoverable input without throwing.
+ */
+export function parseFeedBytes(bytes: Uint8Array, contentType?: string): ParsedFeedItem[] {
+  if (!bytes || bytes.length === 0) {
+    return [];
+  }
+
+  try {
+    const encoding = detectEncoding(bytes, contentType);
+    const decoded = decodeTextBytes(bytes, encoding);
+    return parseFeedXml(decoded);
   } catch {
     return [];
   }

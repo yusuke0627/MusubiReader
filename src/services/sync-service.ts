@@ -2,7 +2,7 @@ import type { ArticleRepository } from '../data/repositories/article-repository'
 import type { CatalogRepository } from '../data/repositories/catalog-repository';
 import type { SettingsRepository } from '../data/repositories/settings-repository';
 import { curatePickupArticles } from '../domain/curation';
-import { parseFeedBytes } from '../domain/rss-parser';
+import { parseFeedBytes, parseFeedXml } from '../domain/rss-parser';
 import type { Article, ResolvedFeed } from '../domain/types';
 import {
   DEFAULT_FETCH_CONCURRENCY,
@@ -337,6 +337,9 @@ function createSerializedParseScheduler() {
   };
 }
 
+const NON_UTF8_CHARSET_REGEX =
+  /charset\s*=\s*["']?(?:shift[-_]?jis|sjis|ms932|cp932|windows-31j|euc[-_]?jp|iso-2022-jp)/i;
+
 async function fetchAndParseFeed(
   feed: ResolvedFeed,
   fetcher: typeof fetch,
@@ -359,14 +362,29 @@ async function fetchAndParseFeed(
       return { ok: false, feed, items: [] };
     }
 
-    const buffer = await response.arrayBuffer();
-    if (signal?.aborted) {
-      return { ok: false, feed, items: [] };
-    }
     const contentType = response.headers.get('content-type') ?? undefined;
-    const items = await scheduleParse(signal, () =>
-      parseFeedBytes(new Uint8Array(buffer), contentType)
-    );
+    const useNativeText =
+      typeof response.text === 'function' &&
+      (!contentType || !NON_UTF8_CHARSET_REGEX.test(contentType));
+
+    let items: ReturnType<typeof parseFeedBytes> | null;
+    if (useNativeText) {
+      // Native response.text() decodes UTF-8 off the JS thread on iOS, avoiding FileReader/iconv stalls.
+      const rawXml = await response.text();
+      if (signal?.aborted) {
+        return { ok: false, feed, items: [] };
+      }
+      items = await scheduleParse(signal, () => parseFeedXml(rawXml));
+    } else {
+      const buffer = await response.arrayBuffer();
+      if (signal?.aborted) {
+        return { ok: false, feed, items: [] };
+      }
+      items = await scheduleParse(signal, () =>
+        parseFeedBytes(new Uint8Array(buffer), contentType)
+      );
+    }
+
     if (!items || signal?.aborted) {
       return { ok: false, feed, items: [] };
     }

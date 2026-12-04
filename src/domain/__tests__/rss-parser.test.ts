@@ -1,5 +1,5 @@
 import iconv from 'iconv-lite';
-import { parseFeedBytes } from '../rss-parser';
+import { parseFeedBytes, parseFeedXml } from '../rss-parser';
 
 describe('parseFeedBytes', () => {
   test('parses RSS 2.0 items with title, url, summary, publishedAt, and categories', () => {
@@ -170,5 +170,28 @@ describe('parseFeedBytes', () => {
         categories: [],
       },
     ]);
+  });
+
+  test('parseFeedXml strips oversized content:encoded payloads cleanly without losing title or summary', () => {
+    const hugeBody = '<p>レス本文テキスト</p>'.repeat(5000);
+    const rdf = `<?xml version="1.0" encoding="UTF-8"?>
+      <rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#"
+               xmlns="http://purl.org/rss/1.0/"
+               xmlns:content="http://purl.org/rss/1.0/modules/content/"
+               xmlns:dc="http://purl.org/dc/elements/1.1/">
+        <item>
+          <title>巨大content:encoded付きのまとめ記事</title>
+          <link>https://example.com/livedoor/huge</link>
+          <description>短い要約テキスト</description>
+          <content:encoded><![CDATA[${hugeBody}]]></content:encoded>
+          <dc:date>2026-12-04T10:00:00+09:00</dc:date>
+        </item>
+      </rdf:RDF>`;
+
+    const items = parseFeedXml(rdf);
+    expect(items).toHaveLength(1);
+    expect(items[0].title).toBe('巨大content:encoded付きのまとめ記事');
+    expect(items[0].url).toBe('https://example.com/livedoor/huge');
+    expect(items[0].summary).toBe('短い要約テキスト');
   });
 });
