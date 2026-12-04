@@ -47,6 +47,7 @@ export default function HomeScreen() {
     lastPrefetchResult,
     prefetchBatchSize,
     dataVersion,
+    sessionReadIds,
     syncNow,
     syncAndPrefetchNow,
     cancelSyncAndPrefetch,
@@ -659,6 +660,7 @@ export default function HomeScreen() {
 
       <FlatList
         data={displayedArticles}
+        extraData={sessionReadIds}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={
@@ -675,7 +677,11 @@ export default function HomeScreen() {
         }
         renderItem={({ item }) => (
           <ArticleRow
-            article={item}
+            article={
+              sessionReadIds.has(item.id) && !item.isRead
+                ? { ...item, isRead: true }
+                : item
+            }
             onPress={handleOpenArticle}
             onToggleSave={handleToggleSave}
             onMuteSite={handleMuteSite}

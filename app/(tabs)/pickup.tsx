@@ -27,6 +27,7 @@ export default function PickupScreen() {
     initError,
     interestKeywords,
     dataVersion,
+    sessionReadIds,
     syncNow,
     listPickupArticles,
     addInterestKeyword,
@@ -187,6 +188,7 @@ export default function PickupScreen() {
 
       <FlatList
         data={items}
+        extraData={sessionReadIds}
         keyExtractor={(item) => item.article.id}
         contentContainerStyle={
           items.length === 0 ? styles.emptyListContent : styles.listContent
@@ -200,7 +202,11 @@ export default function PickupScreen() {
         }
         renderItem={({ item }) => (
           <ArticleRow
-            article={item.article}
+            article={
+              sessionReadIds.has(item.article.id) && !item.article.isRead
+                ? { ...item.article, isRead: true }
+                : item.article
+            }
             matchedKeywords={item.matchedKeywords}
             onPress={handleOpenArticle}
             onToggleSave={handleToggleSave}

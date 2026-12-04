@@ -12,6 +12,7 @@ import SourcesScreen from '../../../app/(tabs)/sources';
 import {
   AppDataProvider,
   FOREGROUND_SYNC_COOLDOWN_MS,
+  useAppData,
   type AppRuntimeOverrides,
 } from '../../state/app-context';
 import { ArticleRow } from '../ArticleRow';
@@ -1960,6 +1961,120 @@ describe('MusubiReader UI smoke tests', () => {
     expect(extractAllText(root.container)).toContain('ハムスター速報');
     expect(extractAllText(root.container)).toContain('痛いニュース');
 
+    await act(async () => {
+      root.unmount();
+    });
+    await flushEffects();
+    close();
+  });
+
+  test('HomeScreen reflects read state immediately via sessionReadIds without reloading articles from SQLite', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+    await catalogRepo.getEffectiveCatalog();
+
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'read-sync-1',
+        siteId: 'hamusoku',
+        siteName: 'ハムスター速報',
+        title: '既読テスト記事1',
+        url: 'https://hamusoku.example/read-1',
+        publishedAt: 2000,
+        isRead: false,
+      }),
+      makeSampleArticle({
+        id: 'read-sync-2',
+        siteId: 'alfalfa',
+        siteName: 'アルファルファモザイク',
+        title: '未読のままの記事2',
+        url: 'https://alfalfa.example/read-2',
+        publishedAt: 1000,
+        isRead: false,
+      }),
+    ]);
+
+    const listSpy = jest.spyOn(articleRepo, 'listByPackAndCategory');
+
+    let triggerRead: ((articleId: string, category: string) => Promise<void>) | null = null;
+    function ReadTrigger() {
+      const { recordArticleRead } = useAppData();
+      triggerRead = recordArticleRead;
+      return null;
+    }
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 0,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <ReadTrigger />
+          <HomeScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    const getTitleColor = (id: string, title: string): string | undefined => {
+      const row = findByTestId(root.container, `article-row-${id}`);
+      const titleNodes = row.queryAll(
+        (inst) => inst.type === 'Text' && extractAllText(inst).trim() === title
+      );
+      expect(titleNodes.length).toBe(1);
+      const rawStyle = titleNodes[0].props?.style;
+      const stylesList = Array.isArray(rawStyle) ? rawStyle : [rawStyle];
+      const merged = Object.assign({}, ...stylesList.filter(Boolean)) as { color?: string };
+      return merged.color;
+    };
+
+    const initialColor1 = getTitleColor('read-sync-1', '既読テスト記事1');
+    const initialColor2 = getTitleColor('read-sync-2', '未読のままの記事2');
+    expect(initialColor1).toBe('#111827');
+    expect(initialColor2).toBe('#111827');
+
+    const callsBeforeRead = listSpy.mock.calls.length;
+
+    await act(async () => {
+      await triggerRead?.('read-sync-1', 'ニュース・雑談');
+    });
+    await flushEffects();
+
+    // Immediately reflected in HomeScreen UI (muted color) without re-querying SQLite
+    expect(getTitleColor('read-sync-1', '既読テスト記事1')).toBe('#9CA3AF');
+    expect(getTitleColor('read-sync-2', '未読のままの記事2')).toBe('#111827');
+    expect(listSpy.mock.calls.length).toBe(callsBeforeRead);
+
+    // Persisted in SQLite as well
+    const stored = await articleRepo.getById('read-sync-1');
+    expect(stored?.isRead).toBe(true);
+
+    listSpy.mockRestore();
     await act(async () => {
       root.unmount();
     });
