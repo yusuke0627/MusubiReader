@@ -13,7 +13,11 @@ import {
 } from 'react-native';
 import { ArticleRow } from '../../src/components/ArticleRow';
 import { ALL_CATEGORIES, CategoryBar } from '../../src/components/CategoryBar';
-import { PackSwitcher, type PackTabItem } from '../../src/components/PackSwitcher';
+import {
+  ALL_PACKS_ID,
+  PackSwitcher,
+  type PackTabItem,
+} from '../../src/components/PackSwitcher';
 import { PREFETCH_BATCH_SIZE_OPTIONS } from '../../src/data/repositories/settings-repository';
 import { MY_RSS_PACK_ID } from '../../src/domain/catalog-merge';
 import { dedupeArticles } from '../../src/domain/dedupe';
@@ -53,6 +57,7 @@ export default function HomeScreen() {
     cancelSyncAndPrefetch,
     setPrefetchBatchSize,
     listArticlesByPackAndCategory,
+    listArticlesByPacksAndCategory,
     toggleSaved,
     muteSite,
   } = useAppData();
@@ -62,7 +67,7 @@ export default function HomeScreen() {
       return [];
     }
     const settingMap = new Map(packSettings.map((s) => [s.packId, s.enabled]));
-    const items: PackTabItem[] = [];
+    const items: PackTabItem[] = [{ packId: ALL_PACKS_ID, name: 'すべて' }];
 
     for (const pack of catalog.packs) {
       const enabled = settingMap.get(pack.packId) ?? pack.defaultEnabled;
@@ -78,6 +83,19 @@ export default function HomeScreen() {
 
     return items;
   }, [catalog, packSettings]);
+
+  const enabledPackIds = useMemo(
+    () =>
+      availablePacks
+        .filter((pack) => pack.packId !== ALL_PACKS_ID)
+        .map((pack) => pack.packId),
+    [availablePacks]
+  );
+
+  const enabledPackIdSet = useMemo(
+    () => new Set(enabledPackIds),
+    [enabledPackIds]
+  );
 
   const [selectedPackId, setSelectedPackId] = useState<string>('matome-5ch');
   const [selectedCategory, setSelectedCategory] =
@@ -225,8 +243,16 @@ export default function HomeScreen() {
   const categories = useMemo<string[]>(() => {
     const seen = new Set<string>();
     const list: string[] = [ALL_CATEGORIES];
+    const isAllPacks = selectedPackId === ALL_PACKS_ID;
     for (const feed of resolvedFeeds) {
-      if (feed.packId !== selectedPackId || !feed.enabled || feed.muted) {
+      if (!feed.enabled || feed.muted) {
+        continue;
+      }
+      if (isAllPacks) {
+        if (!enabledPackIdSet.has(feed.packId)) {
+          continue;
+        }
+      } else if (feed.packId !== selectedPackId) {
         continue;
       }
       if (feed.category && !seen.has(feed.category)) {
@@ -235,7 +261,7 @@ export default function HomeScreen() {
       }
     }
     return list;
-  }, [resolvedFeeds, selectedPackId]);
+  }, [resolvedFeeds, selectedPackId, enabledPackIdSet]);
 
   useEffect(() => {
     if (!categories.includes(selectedCategory)) {
@@ -258,10 +284,10 @@ export default function HomeScreen() {
     try {
       const categoryArg =
         selectedCategory === ALL_CATEGORIES ? undefined : selectedCategory;
-      const items = await listArticlesByPackAndCategory(
-        selectedPackId,
-        categoryArg
-      );
+      const items =
+        selectedPackId === ALL_PACKS_ID
+          ? await listArticlesByPacksAndCategory(enabledPackIds, categoryArg)
+          : await listArticlesByPackAndCategory(selectedPackId, categoryArg);
       doneLoad(`rows=${items.length}`);
       if (loadRequestIdRef.current === requestId) {
         setArticles(items);
@@ -276,7 +302,9 @@ export default function HomeScreen() {
     initError,
     selectedPackId,
     selectedCategory,
+    enabledPackIds,
     listArticlesByPackAndCategory,
+    listArticlesByPacksAndCategory,
   ]);
 
   useEffect(() => {
@@ -550,7 +578,10 @@ export default function HomeScreen() {
               accessibilityRole="button"
               onPress={() =>
                 void syncAndPrefetchNow({
-                  preferredPackId: selectedPackId,
+                  preferredPackId:
+                    selectedPackId === ALL_PACKS_ID
+                      ? undefined
+                      : selectedPackId,
                   preferredCategory:
                     selectedCategory === ALL_CATEGORIES
                       ? undefined

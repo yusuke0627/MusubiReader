@@ -133,6 +133,10 @@ export interface AppDataContextValue {
     packId: string,
     category?: string
   ) => Promise<Article[]>;
+  listArticlesByPacksAndCategory: (
+    packIds: readonly string[],
+    category?: string
+  ) => Promise<Article[]>;
   listPickupArticles: () => Promise<
     Array<{ article: Article; matchedKeywords: string[] }>
   >;
@@ -635,6 +639,20 @@ export function AppDataProvider({
     []
   );
 
+  const listArticlesByPacksAndCategory = useCallback(
+    async (
+      packIds: readonly string[],
+      category?: string
+    ): Promise<Article[]> => {
+      const rt = runtimeRef.current;
+      if (!rt) {
+        return [];
+      }
+      return rt.articleRepo.listByPacksAndCategory(packIds, category);
+    },
+    []
+  );
+
   const listPickupArticles = useCallback(async () => {
     const rt = runtimeRef.current;
     if (!rt) {
@@ -1073,6 +1091,7 @@ export function AppDataProvider({
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,
+      listArticlesByPacksAndCategory,
       listPickupArticles,
       listSavedArticles,
       getArticleById,
@@ -1123,6 +1142,7 @@ export function AppDataProvider({
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,
+      listArticlesByPacksAndCategory,
       listPickupArticles,
       listSavedArticles,
       getArticleById,

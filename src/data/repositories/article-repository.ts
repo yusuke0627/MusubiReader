@@ -206,6 +206,44 @@ export class ArticleRepository {
       );
   }
 
+  async listByPacksAndCategory(
+    packIds: readonly string[],
+    category?: string,
+    limit: number = 400
+  ): Promise<Article[]> {
+    if (packIds.length === 0) {
+      return [];
+    }
+    const safeLimit = Math.max(1, Math.floor(limit));
+    const placeholders = buildInPlaceholders(packIds.length);
+    const sql =
+      category !== undefined
+        ? `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
+           WHERE pack_id IN (${placeholders}) AND category = ?
+           ORDER BY published_at DESC, fetched_at DESC, id ASC
+           LIMIT ?`
+        : `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
+           WHERE pack_id IN (${placeholders})
+           ORDER BY published_at DESC, fetched_at DESC, id ASC
+           LIMIT ?`;
+
+    const params =
+      category !== undefined
+        ? [...packIds, category, safeLimit]
+        : [...packIds, safeLimit];
+    const [rows, blocking] = await Promise.all([
+      this.db.getAllAsync<ArticleRow>(sql, params),
+      this.loadBlockingContext(),
+    ]);
+
+    return rows
+      .map(mapArticleRow)
+      .filter(
+        (article) =>
+          !isArticleBlocked(article, blocking.ngWords, blocking.mutedSiteIds)
+      );
+  }
+
   async listPickup(): Promise<
     Array<{ article: Article; matchedKeywords: string[] }>
   > {

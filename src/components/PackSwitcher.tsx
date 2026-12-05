@@ -2,6 +2,8 @@ import React from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useThemeColors } from '../theme/tokens';
 
+export const ALL_PACKS_ID = '__ALL__';
+
 export interface PackTabItem {
   readonly packId: string;
   readonly name: string;
