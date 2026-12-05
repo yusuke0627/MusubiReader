@@ -30,6 +30,14 @@ export interface MusubiWebViewAutoScrollEvent {
   reason?: 'end_reached' | 'user_interaction';
 }
 
+export interface MusubiWebViewTranslationEvent {
+  status: 'idle' | 'translating' | 'done' | 'unsupported' | 'error';
+  translatedCount: number;
+  totalCount: number;
+  message?: string;
+  error?: string;
+}
+
 export interface CompileAdBlockRulesResult {
   compiled: boolean;
   usedFallback: boolean;
@@ -50,10 +58,14 @@ export interface MusubiWebViewProps extends ViewProps {
   ignoreHttpCache?: boolean;
   autoScrollEnabled?: boolean;
   autoScrollSpeed?: number;
+  bilingualTranslationEnabled?: boolean;
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
     event: NativeSyntheticEvent<MusubiWebViewAutoScrollEvent>
+  ) => void;
+  onTranslationStateChange?: (
+    event: NativeSyntheticEvent<MusubiWebViewTranslationEvent>
   ) => void;
 }
 
@@ -65,10 +77,14 @@ interface NativeMusubiWebViewProps extends ViewProps {
   ignoreHttpCache: boolean;
   autoScrollEnabled: boolean;
   autoScrollSpeed: number;
+  bilingualTranslationEnabled: boolean;
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
     event: NativeSyntheticEvent<MusubiWebViewAutoScrollEvent>
+  ) => void;
+  onTranslationStateChange?: (
+    event: NativeSyntheticEvent<MusubiWebViewTranslationEvent>
   ) => void;
 }
 
@@ -125,9 +141,11 @@ export function MusubiWebView({
   ignoreHttpCache = false,
   autoScrollEnabled = false,
   autoScrollSpeed = 40,
+  bilingualTranslationEnabled = false,
   onLoadStart,
   onLoadEnd,
   onAutoScrollStateChange,
+  onTranslationStateChange,
   style,
   ...viewProps
 }: MusubiWebViewProps): JSX.Element {
@@ -159,9 +177,11 @@ export function MusubiWebView({
         ignoreHttpCache={ignoreHttpCache}
         autoScrollEnabled={autoScrollEnabled}
         autoScrollSpeed={autoScrollSpeed}
+        bilingualTranslationEnabled={bilingualTranslationEnabled}
         onLoadStart={onLoadStart}
         onLoadEnd={onLoadEnd}
         onAutoScrollStateChange={onAutoScrollStateChange}
+        onTranslationStateChange={onTranslationStateChange}
       />
     );
   }

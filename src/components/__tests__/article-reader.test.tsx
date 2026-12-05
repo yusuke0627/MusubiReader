@@ -680,4 +680,91 @@ describe('ArticleReaderScreen', () => {
     });
     close();
   });
+
+  test('toggles bilingual translation, displays live progress, and handles unsupported/error feedback', async () => {
+    const { articleRepo, runtime, close } = await setupHarness();
+    await articleRepo.upsertArticles([makeSampleArticle({ id: 'art-1' })]);
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(capturedWebViewProps?.bilingualTranslationEnabled).toBe(false);
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-bilingual-toggle'))
+    ).toContain('対訳');
+
+    // Toggle ON -> passes bilingualTranslationEnabled=true to MusubiWebView
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-bilingual-toggle'));
+    });
+    expect(capturedWebViewProps?.bilingualTranslationEnabled).toBe(true);
+
+    // Native reports streaming translation progress
+    const onTranslationStateChange = capturedWebViewProps?.onTranslationStateChange as
+      | ((event: {
+          nativeEvent: {
+            status: 'idle' | 'translating' | 'done' | 'unsupported' | 'error';
+            translatedCount: number;
+            totalCount: number;
+            message?: string;
+            error?: string;
+          };
+        }) => void)
+      | undefined;
+
+    await act(async () => {
+      onTranslationStateChange?.({
+        nativeEvent: {
+          status: 'translating',
+          translatedCount: 5,
+          totalCount: 20,
+        },
+      });
+    });
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-bilingual-toggle'))
+    ).toContain('翻訳中 5/20');
+
+    await act(async () => {
+      onTranslationStateChange?.({
+        nativeEvent: {
+          status: 'done',
+          translatedCount: 20,
+          totalCount: 20,
+        },
+      });
+    });
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-bilingual-toggle'))
+    ).toContain('対訳中');
+
+    // Native reports unsupported OS -> resets toggle to false and surfaces notice banner
+    await act(async () => {
+      onTranslationStateChange?.({
+        nativeEvent: {
+          status: 'unsupported',
+          translatedCount: 0,
+          totalCount: 0,
+          error: '対訳機能には iOS 18 以降が必要です',
+        },
+      });
+    });
+    expect(capturedWebViewProps?.bilingualTranslationEnabled).toBe(false);
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-translation-notice'))
+    ).toContain('iOS 18');
+
+    await act(async () => {
+      root.unmount();
+    });
+    close();
+  });
 });

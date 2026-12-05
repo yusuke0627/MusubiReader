@@ -13,6 +13,7 @@ export {
   type MusubiWebViewLoadStartEvent,
   type MusubiWebViewNativeModule,
   type MusubiWebViewProps,
+  type MusubiWebViewTranslationEvent,
 } from './MusubiWebView';
 
 export const DEFAULT_ADBLOCK_RULES_JSON: string = JSON.stringify(defaultRules);
