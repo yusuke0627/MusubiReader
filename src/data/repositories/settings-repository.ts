@@ -24,10 +24,31 @@ import {
  */
 const PREFETCH_BATCH_SIZE_KEY = 'prefetch_batch_size';
 const TOTAL_BLOCKED_ADS_KEY = 'total_blocked_ads';
+const READER_FONT_SIZE_KEY = 'reader_font_size';
+const READER_LINE_HEIGHT_KEY = 'reader_line_height';
 export const DEFAULT_USER_PREFETCH_BATCH_SIZE = 20;
 export const PREFETCH_BATCH_SIZE_OPTIONS = [10, 20, 30, 50, 100] as const;
 const MIN_PREFETCH_BATCH_SIZE = 1;
 const MAX_PREFETCH_BATCH_SIZE = 200;
+
+export const DEFAULT_READER_FONT_SIZE = 17;
+export const READER_FONT_SIZE_OPTIONS = [
+  { label: '小', size: 14 },
+  { label: '標準', size: 17 },
+  { label: '大', size: 20 },
+  { label: '特大', size: 23 },
+] as const;
+const MIN_READER_FONT_SIZE = 12;
+const MAX_READER_FONT_SIZE = 28;
+
+export const DEFAULT_READER_LINE_HEIGHT = 1.75;
+export const READER_LINE_HEIGHT_OPTIONS = [
+  { label: '狭', value: 1.5 },
+  { label: '標準', value: 1.75 },
+  { label: '広', value: 2.0 },
+] as const;
+const MIN_READER_LINE_HEIGHT = 1.3;
+const MAX_READER_LINE_HEIGHT = 2.4;
 
 export function clampPrefetchBatchSize(value: number): number {
   if (!Number.isFinite(value)) {
@@ -36,6 +57,27 @@ export function clampPrefetchBatchSize(value: number): number {
   return Math.max(
     MIN_PREFETCH_BATCH_SIZE,
     Math.min(MAX_PREFETCH_BATCH_SIZE, Math.floor(value))
+  );
+}
+
+export function clampReaderFontSize(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_READER_FONT_SIZE;
+  }
+  return Math.max(
+    MIN_READER_FONT_SIZE,
+    Math.min(MAX_READER_FONT_SIZE, Math.round(value))
+  );
+}
+
+export function clampReaderLineHeight(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_READER_LINE_HEIGHT;
+  }
+  const rounded = Math.round(value * 100) / 100;
+  return Math.max(
+    MIN_READER_LINE_HEIGHT,
+    Math.min(MAX_READER_LINE_HEIGHT, rounded)
   );
 }
 
@@ -266,6 +308,60 @@ export class SettingsRepository {
       );
     });
     return nextTotal;
+  }
+
+  async getReaderFontSize(): Promise<number> {
+    const row = await this.db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_preferences WHERE key = ?',
+      [READER_FONT_SIZE_KEY]
+    );
+    if (!row) {
+      return DEFAULT_READER_FONT_SIZE;
+    }
+    return clampReaderFontSize(Number(row.value));
+  }
+
+  async setReaderFontSize(
+    size: number,
+    updatedAt: number = Date.now()
+  ): Promise<number> {
+    const clamped = clampReaderFontSize(size);
+    await this.db.runAsync(
+      `INSERT INTO app_preferences (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+      [READER_FONT_SIZE_KEY, String(clamped), updatedAt]
+    );
+    return clamped;
+  }
+
+  async getReaderLineHeight(): Promise<number> {
+    const row = await this.db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_preferences WHERE key = ?',
+      [READER_LINE_HEIGHT_KEY]
+    );
+    if (!row) {
+      return DEFAULT_READER_LINE_HEIGHT;
+    }
+    return clampReaderLineHeight(Number(row.value));
+  }
+
+  async setReaderLineHeight(
+    lineHeight: number,
+    updatedAt: number = Date.now()
+  ): Promise<number> {
+    const clamped = clampReaderLineHeight(lineHeight);
+    await this.db.runAsync(
+      `INSERT INTO app_preferences (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+      [READER_LINE_HEIGHT_KEY, String(clamped), updatedAt]
+    );
+    return clamped;
   }
 
   // --- shared helpers ---

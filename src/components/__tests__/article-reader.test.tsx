@@ -767,4 +767,70 @@ describe('ArticleReaderScreen', () => {
     });
     close();
   });
+
+  test('toggles clean reader mode, persists font size & line height, and handles extraction fallback', async () => {
+    const { articleRepo, runtime, close } = await setupHarness();
+    const settingsRepo = runtime.settingsRepo!;
+    const article = makeSampleArticle({ id: 'art-reader-mode' });
+    await articleRepo.upsertArticles([article]);
+    mockRouteParams = { id: 'art-reader-mode' };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    // Initially reader mode is OFF and typography bar is hidden
+    expect(capturedWebViewProps?.readerModeEnabled).toBe(false);
+    expect(capturedWebViewProps?.readerFontSize).toBe(17);
+    expect(capturedWebViewProps?.readerLineHeight).toBe(1.75);
+    expect(queryByTestId(root.container, 'reader-typography-bar')).toBeNull();
+
+    // Toggle ON -> passes readerModeEnabled=true and reveals typography bar
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-mode-toggle'));
+    });
+    expect(capturedWebViewProps?.readerModeEnabled).toBe(true);
+    expect(findByTestId(root.container, 'reader-typography-bar')).toBeTruthy();
+
+    // Change font size to 20px (大) and line height to 2.0 (広) -> reflected & persisted
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-font-size-20'));
+      pressNode(findByTestId(root.container, 'reader-line-height-2'));
+    });
+    await flushEffects();
+    expect(capturedWebViewProps?.readerFontSize).toBe(20);
+    expect(capturedWebViewProps?.readerLineHeight).toBe(2.0);
+    expect(await settingsRepo.getReaderFontSize()).toBe(20);
+    expect(await settingsRepo.getReaderLineHeight()).toBe(2.0);
+
+    // Native reports extraction fallback -> turns toggle back OFF and displays notice
+    const onReaderModeStateChange = capturedWebViewProps?.onReaderModeStateChange as
+      | ((event: {
+          nativeEvent: { active: boolean; fallbackReason?: 'insufficient_content' | 'error' };
+        }) => void)
+      | undefined;
+
+    await act(async () => {
+      onReaderModeStateChange?.({
+        nativeEvent: { active: false, fallbackReason: 'insufficient_content' },
+      });
+    });
+    expect(capturedWebViewProps?.readerModeEnabled).toBe(false);
+    expect(queryByTestId(root.container, 'reader-typography-bar')).toBeNull();
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-mode-notice'))
+    ).toContain('元ページで表示');
+
+    await act(async () => {
+      root.unmount();
+    });
+    close();
+  });
 });

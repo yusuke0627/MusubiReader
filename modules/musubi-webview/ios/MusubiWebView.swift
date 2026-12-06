@@ -94,17 +94,24 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   var autoScrollEnabled: Bool = false
   var autoScrollSpeed: Double = 40.0
   var bilingualTranslationEnabled: Bool = false
+  var readerModeEnabled: Bool = false
+  var readerFontSize: Double = 17.0
+  var readerLineHeight: Double = 1.75
 
   let onLoadStart = EventDispatcher()
   let onLoadEnd = EventDispatcher()
   let onAutoScrollStateChange = EventDispatcher()
   let onTranslationStateChange = EventDispatcher()
+  let onReaderModeStateChange = EventDispatcher()
 
   private let webView: WKWebView
   private var displayLink: CADisplayLink?
   private var lastAutoScrollTimestamp: CFTimeInterval?
   private var didDisableIdleTimer = false
   private var appliedBilingualTranslationEnabled: Bool = false
+  private var appliedReaderModeEnabled: Bool = false
+  private var appliedReaderFontSize: Double = 17.0
+  private var appliedReaderLineHeight: Double = 1.75
   private var translationGeneration: UInt64 = 0
   private var translationHostController: UIViewController?
   private var translationBridgeBox: AnyObject?
@@ -266,11 +273,27 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     let adBlockChanged = adBlockEnabled != appliedAdBlockEnabled
     let preferCacheChanged = preferOfflineCache != appliedPreferOfflineCache
     let translationChanged = bilingualTranslationEnabled != appliedBilingualTranslationEnabled
+    let readerModeChanged = readerModeEnabled != appliedReaderModeEnabled
+    let readerTypographyChanged =
+      readerFontSize != appliedReaderFontSize ||
+      readerLineHeight != appliedReaderLineHeight
 
     if !urlChanged && !adBlockChanged && !preferCacheChanged {
       if translationChanged {
         appliedBilingualTranslationEnabled = bilingualTranslationEnabled
         updateBilingualTranslationState()
+      }
+      if readerModeChanged {
+        appliedReaderModeEnabled = readerModeEnabled
+        appliedReaderFontSize = readerFontSize
+        appliedReaderLineHeight = readerLineHeight
+        updateReaderModeState()
+      } else if readerTypographyChanged {
+        appliedReaderFontSize = readerFontSize
+        appliedReaderLineHeight = readerLineHeight
+        if readerModeEnabled {
+          updateReaderModeTypography()
+        }
       }
       if initialLoadFailed && !isShowingOfflineFallback && !hasAttemptedOfflineFallback {
         _ = loadOfflineHtmlIfAvailable(baseUrlString: normalizedUrl)
@@ -281,6 +304,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     if urlChanged || preferCacheChanged {
       cancelAndClearBilingualTranslation(emitIdle: appliedBilingualTranslationEnabled)
       appliedBilingualTranslationEnabled = bilingualTranslationEnabled
+      appliedReaderModeEnabled = readerModeEnabled
+      appliedReaderFontSize = readerFontSize
+      appliedReaderLineHeight = readerLineHeight
       loadedUrl = normalizedUrl
       appliedPreferOfflineCache = preferOfflineCache
       allowedOfflineDirectory = nil
@@ -790,6 +816,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         "durationMs": durationMs,
         "blockedCount": 0
       ])
+      if self.readerModeEnabled {
+        self.applyReaderModeInPage()
+      }
       if bilingualTranslationEnabled {
         startBilingualTranslationIfReady()
       }
@@ -812,11 +841,311 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
           "durationMs": durationMs,
           "blockedCount": count
         ])
+        if self.readerModeEnabled {
+          self.applyReaderModeInPage()
+        }
         if self.bilingualTranslationEnabled {
           self.startBilingualTranslationIfReady()
         }
       }
     }
+  }
+
+  // MARK: - Reader Mode
+
+  private func updateReaderModeState() {
+    guard hasFinishedInitialLoad else {
+      return
+    }
+    if readerModeEnabled {
+      applyReaderModeInPage()
+    } else {
+      disableReaderModeInPage()
+    }
+  }
+
+  private func updateReaderModeTypography() {
+    guard hasFinishedInitialLoad, readerModeEnabled else {
+      return
+    }
+    let fontSize = min(max(readerFontSize, 12.0), 28.0)
+    let lineHeight = min(max(readerLineHeight, 1.3), 2.4)
+    let script = """
+      (function() {
+        var root = document.documentElement;
+        if (!root) return;
+        root.style.setProperty('--musubi-reader-font-size', '\(fontSize)px');
+        root.style.setProperty('--musubi-reader-line-height', '\(lineHeight)');
+      })();
+    """
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func applyReaderModeInPage() {
+    let fontSize = min(max(readerFontSize, 12.0), 28.0)
+    let lineHeight = min(max(readerLineHeight, 1.3), 2.4)
+    let script = Self.buildEnableReaderModeScript(fontSize: fontSize, lineHeight: lineHeight)
+    webView.evaluateJavaScript(script) { [weak self] result, error in
+      Task { @MainActor in
+        guard let self else { return }
+        if error != nil {
+          self.readerModeEnabled = false
+          self.appliedReaderModeEnabled = false
+          self.onReaderModeStateChange([
+            "active": false,
+            "fallbackReason": "error"
+          ])
+          return
+        }
+        guard let dict = result as? [String: Any],
+              let active = dict["active"] as? Bool else {
+          self.readerModeEnabled = false
+          self.appliedReaderModeEnabled = false
+          self.onReaderModeStateChange([
+            "active": false,
+            "fallbackReason": "error"
+          ])
+          return
+        }
+        if !active {
+          self.readerModeEnabled = false
+          self.appliedReaderModeEnabled = false
+          let reason = (dict["fallbackReason"] as? String) ?? "insufficient_content"
+          self.onReaderModeStateChange([
+            "active": false,
+            "fallbackReason": reason
+          ])
+          return
+        }
+        self.onReaderModeStateChange([
+          "active": true
+        ])
+      }
+    }
+  }
+
+  private func disableReaderModeInPage() {
+    let script = #"""
+      (function() {
+        try {
+          document.documentElement.classList.remove('musubi-reader-active');
+          var overlay = document.getElementById('musubi-reader-overlay');
+          if (overlay && overlay.parentNode) {
+            overlay.parentNode.removeChild(overlay);
+          }
+          if (typeof window.__musubiReaderSavedScrollY === 'number') {
+            window.scrollTo(0, window.__musubiReaderSavedScrollY);
+            delete window.__musubiReaderSavedScrollY;
+          }
+        } catch (e) {}
+      })();
+    """#
+    webView.evaluateJavaScript(script) { [weak self] _, _ in
+      Task { @MainActor in
+        guard let self else { return }
+        self.onReaderModeStateChange([
+          "active": false
+        ])
+      }
+    }
+  }
+
+  private static func buildEnableReaderModeScript(fontSize: Double, lineHeight: Double) -> String {
+    return #"""
+      (function() {
+        try {
+          var fontSizePx = __FONT_SIZE__;
+          var lineHeightVal = __LINE_HEIGHT__;
+          var root = document.documentElement;
+          root.style.setProperty('--musubi-reader-font-size', fontSizePx + 'px');
+          root.style.setProperty('--musubi-reader-line-height', String(lineHeightVal));
+
+          var existing = document.getElementById('musubi-reader-overlay');
+          if (existing) {
+            root.classList.add('musubi-reader-active');
+            return { active: true };
+          }
+
+          var PRIORITY_SELECTORS = [
+            'article',
+            '[role="main"]',
+            'main',
+            '.article-body', '.article_body', '.article-body-more',
+            '.entry-content', '.entry-body', '.post-content', '.post-body',
+            '.article-content', '.article__body', '.article-text',
+            '#article-body', '#entry-body', '#main-content', '#main'
+          ];
+
+          var NOISE_SELECTORS = [
+            'script', 'style', 'noscript', 'iframe', 'form', 'button', 'input', 'select', 'textarea',
+            'nav', 'aside', 'footer', 'header',
+            '[data-musubi-hidden="1"]',
+            '.adsbygoogle', 'ins.adsbygoogle',
+            '[class*="share"]', '[class*="sns"]', '[class*="social"]',
+            '[class*="related"]', '[class*="recommend"]', '[class*="ranking"]',
+            '[class*="sidebar"]', '[class*="breadcrumb"]', '[class*="pager"]',
+            '[class*="pagination"]', '[class*="comment"]', '[class*="ad-"]',
+            '[class*="ad_"]', '[class*="banner"]', '[class*="blogroll"]',
+            '[class*="antenna"]', '[id*="sidebar"]', '[id*="related"]',
+            '[id*="comment"]', '[id*="footer"]', '[id*="header"]'
+          ].join(',');
+
+          function cleanTextLen(el) {
+            if (!el) return 0;
+            return (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().length;
+          }
+
+          function scoreElement(el) {
+            var textLen = cleanTextLen(el);
+            if (textLen < 80) return -1;
+            var linkTextLen = 0;
+            var links = el.querySelectorAll('a');
+            for (var i = 0; i < links.length; i++) {
+              linkTextLen += cleanTextLen(links[i]);
+            }
+            var linkDensity = linkTextLen / Math.max(1, textLen);
+            if (linkDensity > 0.65) return textLen * 0.1;
+            var pCount = el.querySelectorAll('p, dd, li, pre').length;
+            return textLen * (1 - linkDensity * 0.7) + pCount * 40;
+          }
+
+          var bestEl = null;
+          var bestScore = -1;
+
+          for (var s = 0; s < PRIORITY_SELECTORS.length; s++) {
+            var nodes = document.querySelectorAll(PRIORITY_SELECTORS[s]);
+            for (var n = 0; n < nodes.length; n++) {
+              var candidate = nodes[n];
+              if (candidate.id === 'musubi-reader-overlay') continue;
+              var sc = scoreElement(candidate);
+              if (sc > bestScore) {
+                bestScore = sc;
+                bestEl = candidate;
+              }
+            }
+          }
+
+          if (!bestEl || bestScore < 160) {
+            var blocks = document.querySelectorAll('div, section');
+            for (var b = 0; b < blocks.length; b++) {
+              var blk = blocks[b];
+              if (blk.id === 'musubi-reader-overlay') continue;
+              if (blk.querySelectorAll('div').length > 80) continue;
+              var bScore = scoreElement(blk);
+              if (bScore > bestScore) {
+                bestScore = bScore;
+                bestEl = blk;
+              }
+            }
+          }
+
+          if (!bestEl) {
+            return { active: false, fallbackReason: 'insufficient_content' };
+          }
+
+          var clone = bestEl.cloneNode(true);
+          var noisy = clone.querySelectorAll(NOISE_SELECTORS);
+          for (var k = 0; k < noisy.length; k++) {
+            if (noisy[k] && noisy[k].parentNode) {
+              noisy[k].parentNode.removeChild(noisy[k]);
+            }
+          }
+
+          // Strip inline width/height/font styles that break mobile readability
+          var styledNodes = clone.querySelectorAll('[style]');
+          for (var st = 0; st < styledNodes.length; st++) {
+            var node = styledNodes[st];
+            if (node.tagName === 'IMG' || node.tagName === 'VIDEO') {
+              node.removeAttribute('style');
+            } else {
+              node.style.removeProperty('font-size');
+              node.style.removeProperty('line-height');
+              node.style.removeProperty('width');
+              node.style.removeProperty('max-width');
+              node.style.removeProperty('min-width');
+              node.style.removeProperty('margin-left');
+              node.style.removeProperty('margin-right');
+            }
+          }
+
+          // Promote lazy-loaded images
+          var imgs = clone.querySelectorAll('img');
+          for (var im = 0; im < imgs.length; im++) {
+            var img = imgs[im];
+            var lazySrc = img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src');
+            if (lazySrc && (!img.getAttribute('src') || img.getAttribute('src').indexOf('data:image') === 0)) {
+              img.setAttribute('src', lazySrc);
+            }
+            img.removeAttribute('width');
+            img.removeAttribute('height');
+          }
+
+          var extractedLen = (clone.textContent || '').replace(/\s+/g, ' ').trim().length;
+          if (extractedLen < 80) {
+            return { active: false, fallbackReason: 'insufficient_content' };
+          }
+
+          if (!document.getElementById('musubi-reader-style')) {
+            var style = document.createElement('style');
+            style.id = 'musubi-reader-style';
+            style.textContent = [
+              'html.musubi-reader-active, html.musubi-reader-active body { margin: 0 !important; padding: 0 !important; background: #FAF9F6 !important; color: #1C1917 !important; overflow-x: hidden !important; }',
+              'html.musubi-reader-active > body > *:not(#musubi-reader-overlay) { display: none !important; }',
+              '#musubi-reader-overlay { box-sizing: border-box; max-width: 720px; margin: 0 auto; padding: 20px 18px 64px; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; font-size: var(--musubi-reader-font-size, 17px); line-height: var(--musubi-reader-line-height, 1.75); color: #1C1917; word-break: break-word; overflow-wrap: anywhere; }',
+              '#musubi-reader-overlay .musubi-reader-title { font-size: 1.38em; line-height: 1.35; font-weight: 700; margin: 0 0 18px; padding-bottom: 12px; border-bottom: 1px solid rgba(0,0,0,0.1); }',
+              '#musubi-reader-overlay h1, #musubi-reader-overlay h2, #musubi-reader-overlay h3, #musubi-reader-overlay h4 { line-height: 1.4; margin: 1.4em 0 0.6em; font-weight: 700; }',
+              '#musubi-reader-overlay h2 { font-size: 1.22em; }',
+              '#musubi-reader-overlay h3 { font-size: 1.1em; }',
+              '#musubi-reader-overlay p, #musubi-reader-overlay dd, #musubi-reader-overlay li { font-size: 1em; line-height: inherit; margin: 0 0 1em; }',
+              '#musubi-reader-overlay img, #musubi-reader-overlay video, #musubi-reader-overlay figure { max-width: 100% !important; height: auto !important; border-radius: 8px; margin: 12px 0; display: block; }',
+              '#musubi-reader-overlay a { color: #2563EB; text-decoration: underline; text-underline-offset: 2px; }',
+              '#musubi-reader-overlay blockquote { margin: 1em 0; padding: 8px 14px; border-left: 3px solid #9CA3AF; background: rgba(0,0,0,0.04); border-radius: 0 6px 6px 0; }',
+              '#musubi-reader-overlay pre { overflow-x: auto; padding: 12px; border-radius: 8px; background: rgba(0,0,0,0.06); font-size: 0.86em; line-height: 1.5; }',
+              '#musubi-reader-overlay code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }',
+              '#musubi-reader-overlay table { width: 100%; border-collapse: collapse; overflow-x: auto; display: block; margin: 1em 0; }',
+              '#musubi-reader-overlay th, #musubi-reader-overlay td { border: 1px solid rgba(0,0,0,0.15); padding: 6px 8px; font-size: 0.9em; }',
+              '@media (prefers-color-scheme: dark) {',
+              '  html.musubi-reader-active, html.musubi-reader-active body { background: #141416 !important; color: #E5E7EB !important; }',
+              '  #musubi-reader-overlay { color: #E5E7EB; }',
+              '  #musubi-reader-overlay .musubi-reader-title { border-bottom-color: rgba(255,255,255,0.12); }',
+              '  #musubi-reader-overlay a { color: #60A5FA; }',
+              '  #musubi-reader-overlay blockquote { background: rgba(255,255,255,0.06); border-left-color: #6B7280; }',
+              '  #musubi-reader-overlay pre { background: rgba(255,255,255,0.08); }',
+              '  #musubi-reader-overlay th, #musubi-reader-overlay td { border-color: rgba(255,255,255,0.18); }',
+              '}'
+            ].join('\n');
+            (document.head || document.documentElement).appendChild(style);
+          }
+
+          window.__musubiReaderSavedScrollY = window.scrollY || 0;
+
+          var overlay = document.createElement('div');
+          overlay.id = 'musubi-reader-overlay';
+
+          var pageH1 = document.querySelector('h1');
+          var titleText = (pageH1 && cleanTextLen(pageH1) > 0 && cleanTextLen(pageH1) < 200)
+            ? (pageH1.innerText || pageH1.textContent || '').trim()
+            : (document.title || '').trim();
+          var cloneHasTitle = clone.querySelector('h1') !== null;
+          if (titleText && !cloneHasTitle) {
+            var titleEl = document.createElement('h1');
+            titleEl.className = 'musubi-reader-title';
+            titleEl.textContent = titleText;
+            overlay.appendChild(titleEl);
+          }
+
+          overlay.appendChild(clone);
+          document.body.appendChild(overlay);
+          root.classList.add('musubi-reader-active');
+          window.scrollTo(0, 0);
+          return { active: true };
+        } catch (e) {
+          return { active: false, fallbackReason: 'error' };
+        }
+      })();
+    """#
+      .replacingOccurrences(of: "__FONT_SIZE__", with: String(format: "%.0f", fontSize))
+      .replacingOccurrences(of: "__LINE_HEIGHT__", with: String(format: "%.2f", lineHeight))
   }
 
   public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

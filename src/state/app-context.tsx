@@ -12,6 +12,8 @@ import { openDatabase, type SQLiteDatabaseLike } from '../data/database';
 import { ArticleRepository } from '../data/repositories/article-repository';
 import { CatalogRepository } from '../data/repositories/catalog-repository';
 import {
+  DEFAULT_READER_FONT_SIZE,
+  DEFAULT_READER_LINE_HEIGHT,
   DEFAULT_USER_PREFETCH_BATCH_SIZE,
   SettingsRepository,
 } from '../data/repositories/settings-repository';
@@ -114,6 +116,8 @@ export interface AppDataContextValue {
   lastPrefetchResult: WifiPrefetchAndPurgeResult | null;
   prefetchBatchSize: number;
   totalBlockedAds: number;
+  readerFontSize: number;
+  readerLineHeight: number;
   dataVersion: number;
   sessionReadIds: ReadonlySet<string>;
   refreshSnapshot: () => Promise<void>;
@@ -127,6 +131,8 @@ export interface AppDataContextValue {
   ) => Promise<WifiPrefetchAndPurgeResult | null>;
   cancelSyncAndPrefetch: () => void;
   setPrefetchBatchSize: (count: number) => Promise<void>;
+  setReaderFontSize: (size: number) => Promise<void>;
+  setReaderLineHeight: (lineHeight: number) => Promise<void>;
   recordBlockedAds: (delta: number) => Promise<void>;
   clearPrefetchCache: () => Promise<void>;
   listArticlesByPackAndCategory: (
@@ -319,6 +325,12 @@ export function AppDataProvider({
     DEFAULT_USER_PREFETCH_BATCH_SIZE
   );
   const [totalBlockedAds, setTotalBlockedAds] = useState<number>(0);
+  const [readerFontSize, setReaderFontSizeState] = useState<number>(
+    DEFAULT_READER_FONT_SIZE
+  );
+  const [readerLineHeight, setReaderLineHeightState] = useState<number>(
+    DEFAULT_READER_LINE_HEIGHT
+  );
   const [dataVersion, setDataVersion] = useState(0);
   const [sessionReadIds, setSessionReadIds] = useState<ReadonlySet<string>>(
     () => new Set()
@@ -340,6 +352,8 @@ export function AppDataProvider({
       caches,
       batchSize,
       blockedTotal,
+      savedReaderFontSize,
+      savedReaderLineHeight,
     ] = await Promise.all([
       rt.catalogRepo.getResolvedFeeds(),
       rt.settingsRepo.listPackSettings(),
@@ -351,6 +365,8 @@ export function AppDataProvider({
       rt.articleRepo.listCacheEntries(),
       rt.settingsRepo.getPrefetchBatchSize(),
       rt.settingsRepo.getTotalBlockedAds(),
+      rt.settingsRepo.getReaderFontSize(),
+      rt.settingsRepo.getReaderLineHeight(),
     ]);
 
     if (!mountedRef.current) {
@@ -368,6 +384,8 @@ export function AppDataProvider({
     setCacheEntries(caches);
     setPrefetchBatchSizeState(batchSize);
     setTotalBlockedAds(blockedTotal);
+    setReaderFontSizeState(savedReaderFontSize);
+    setReaderLineHeightState(savedReaderLineHeight);
     setDataVersion((v) => v + 1);
     done(`feeds=${feeds.length} caches=${caches.length}`);
   }, []);
@@ -1025,6 +1043,34 @@ export function AppDataProvider({
     [loadSnapshot]
   );
 
+  const setReaderFontSize = useCallback(async (size: number): Promise<void> => {
+    const rt = runtimeRef.current;
+    if (!rt) {
+      return;
+    }
+    const clamped = await rt.settingsRepo.setReaderFontSize(size, rt.now());
+    if (mountedRef.current) {
+      setReaderFontSizeState(clamped);
+    }
+  }, []);
+
+  const setReaderLineHeight = useCallback(
+    async (lineHeight: number): Promise<void> => {
+      const rt = runtimeRef.current;
+      if (!rt) {
+        return;
+      }
+      const clamped = await rt.settingsRepo.setReaderLineHeight(
+        lineHeight,
+        rt.now()
+      );
+      if (mountedRef.current) {
+        setReaderLineHeightState(clamped);
+      }
+    },
+    []
+  );
+
   const recordBlockedAds = useCallback(async (delta: number): Promise<void> => {
     const rt = runtimeRef.current;
     if (!rt || !Number.isFinite(delta) || delta <= 0) {
@@ -1079,6 +1125,8 @@ export function AppDataProvider({
       lastPrefetchResult,
       prefetchBatchSize,
       totalBlockedAds,
+      readerFontSize,
+      readerLineHeight,
       dataVersion,
       sessionReadIds,
       refreshSnapshot,
@@ -1088,6 +1136,8 @@ export function AppDataProvider({
       syncAndPrefetchNow,
       cancelSyncAndPrefetch,
       setPrefetchBatchSize,
+      setReaderFontSize,
+      setReaderLineHeight,
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,
@@ -1130,6 +1180,8 @@ export function AppDataProvider({
       lastPrefetchResult,
       prefetchBatchSize,
       totalBlockedAds,
+      readerFontSize,
+      readerLineHeight,
       dataVersion,
       sessionReadIds,
       refreshSnapshot,
@@ -1139,6 +1191,8 @@ export function AppDataProvider({
       syncAndPrefetchNow,
       cancelSyncAndPrefetch,
       setPrefetchBatchSize,
+      setReaderFontSize,
+      setReaderLineHeight,
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,

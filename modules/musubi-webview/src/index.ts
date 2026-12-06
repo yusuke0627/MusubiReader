@@ -13,6 +13,7 @@ export {
   type MusubiWebViewLoadStartEvent,
   type MusubiWebViewNativeModule,
   type MusubiWebViewProps,
+  type MusubiWebViewReaderModeEvent,
   type MusubiWebViewTranslationEvent,
 } from './MusubiWebView';
 
