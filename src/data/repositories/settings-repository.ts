@@ -26,6 +26,9 @@ const PREFETCH_BATCH_SIZE_KEY = 'prefetch_batch_size';
 const TOTAL_BLOCKED_ADS_KEY = 'total_blocked_ads';
 const READER_FONT_SIZE_KEY = 'reader_font_size';
 const READER_LINE_HEIGHT_KEY = 'reader_line_height';
+const READER_MODE_ENABLED_KEY = 'reader_mode_enabled';
+const AUTO_SCROLL_ENABLED_KEY = 'auto_scroll_enabled';
+const AUTO_SCROLL_SPEED_INDEX_KEY = 'auto_scroll_speed_index';
 export const DEFAULT_USER_PREFETCH_BATCH_SIZE = 20;
 export const PREFETCH_BATCH_SIZE_OPTIONS = [10, 20, 30, 50, 100] as const;
 const MIN_PREFETCH_BATCH_SIZE = 1;
@@ -49,6 +52,10 @@ export const READER_LINE_HEIGHT_OPTIONS = [
 ] as const;
 const MIN_READER_LINE_HEIGHT = 1.3;
 const MAX_READER_LINE_HEIGHT = 2.4;
+
+export const DEFAULT_AUTO_SCROLL_SPEED_INDEX = 1;
+const MIN_AUTO_SCROLL_SPEED_INDEX = 0;
+const MAX_AUTO_SCROLL_SPEED_INDEX = 4;
 
 export function clampPrefetchBatchSize(value: number): number {
   if (!Number.isFinite(value)) {
@@ -78,6 +85,16 @@ export function clampReaderLineHeight(value: number): number {
   return Math.max(
     MIN_READER_LINE_HEIGHT,
     Math.min(MAX_READER_LINE_HEIGHT, rounded)
+  );
+}
+
+export function clampAutoScrollSpeedIndex(value: number): number {
+  if (!Number.isFinite(value)) {
+    return DEFAULT_AUTO_SCROLL_SPEED_INDEX;
+  }
+  return Math.max(
+    MIN_AUTO_SCROLL_SPEED_INDEX,
+    Math.min(MAX_AUTO_SCROLL_SPEED_INDEX, Math.floor(value))
   );
 }
 
@@ -360,6 +377,79 @@ export class SettingsRepository {
          value = excluded.value,
          updated_at = excluded.updated_at`,
       [READER_LINE_HEIGHT_KEY, String(clamped), updatedAt]
+    );
+    return clamped;
+  }
+
+  async getReaderModeEnabled(): Promise<boolean> {
+    const row = await this.db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_preferences WHERE key = ?',
+      [READER_MODE_ENABLED_KEY]
+    );
+    return row?.value === '1';
+  }
+
+  async setReaderModeEnabled(
+    enabled: boolean,
+    updatedAt: number = Date.now()
+  ): Promise<boolean> {
+    await this.db.runAsync(
+      `INSERT INTO app_preferences (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+      [READER_MODE_ENABLED_KEY, enabled ? '1' : '0', updatedAt]
+    );
+    return enabled;
+  }
+
+  async getAutoScrollEnabled(): Promise<boolean> {
+    const row = await this.db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_preferences WHERE key = ?',
+      [AUTO_SCROLL_ENABLED_KEY]
+    );
+    return row?.value === '1';
+  }
+
+  async setAutoScrollEnabled(
+    enabled: boolean,
+    updatedAt: number = Date.now()
+  ): Promise<boolean> {
+    await this.db.runAsync(
+      `INSERT INTO app_preferences (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+      [AUTO_SCROLL_ENABLED_KEY, enabled ? '1' : '0', updatedAt]
+    );
+    return enabled;
+  }
+
+  async getAutoScrollSpeedIndex(): Promise<number> {
+    const row = await this.db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_preferences WHERE key = ?',
+      [AUTO_SCROLL_SPEED_INDEX_KEY]
+    );
+    if (!row) {
+      return DEFAULT_AUTO_SCROLL_SPEED_INDEX;
+    }
+    return clampAutoScrollSpeedIndex(Number(row.value));
+  }
+
+  async setAutoScrollSpeedIndex(
+    index: number,
+    updatedAt: number = Date.now()
+  ): Promise<number> {
+    const clamped = clampAutoScrollSpeedIndex(index);
+    await this.db.runAsync(
+      `INSERT INTO app_preferences (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+      [AUTO_SCROLL_SPEED_INDEX_KEY, String(clamped), updatedAt]
     );
     return clamped;
   }

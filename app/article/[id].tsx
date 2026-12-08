@@ -37,8 +37,6 @@ export const AUTO_SCROLL_SPEED_PRESETS = [
   { label: '2.5x', pointsPerSecond: 120 },
 ] as const;
 
-let lastAutoScrollSpeedIndex = 1;
-
 function normalizeParamId(rawId: string | string[] | undefined): string {
   const value = Array.isArray(rawId) ? rawId[0] : rawId;
   return typeof value === 'string' ? value.trim() : '';
@@ -56,8 +54,14 @@ export default function ArticleReaderScreen() {
     initError,
     readerFontSize,
     readerLineHeight,
+    readerModeEnabled,
+    autoScrollEnabled,
+    autoScrollSpeedIndex,
     setReaderFontSize,
     setReaderLineHeight,
+    setReaderModeEnabled,
+    setAutoScrollEnabled,
+    setAutoScrollSpeedIndex,
     getArticleById,
     getCacheEntry,
     recordArticleRead,
@@ -75,10 +79,8 @@ export default function ArticleReaderScreen() {
   const [blockedCount, setBlockedCount] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isTogglingSave, setIsTogglingSave] = useState(false);
-  const [isAutoScrolling, setIsAutoScrolling] = useState(false);
-  const [autoScrollSpeedIndex, setAutoScrollSpeedIndex] = useState(
-    lastAutoScrollSpeedIndex
-  );
+  const [autoScrollPausedForArticle, setAutoScrollPausedForArticle] =
+    useState(false);
   const [bilingualEnabled, setBilingualEnabled] = useState(false);
   const [translationState, setTranslationState] =
     useState<MusubiWebViewTranslationEvent>({
@@ -86,37 +88,50 @@ export default function ArticleReaderScreen() {
       translatedCount: 0,
       totalCount: 0,
     });
-  const [readerModeEnabled, setReaderModeEnabled] = useState(false);
+  const [readerModeFallbackForArticle, setReaderModeFallbackForArticle] =
+    useState(false);
   const [readerModeNotice, setReaderModeNotice] = useState<string | null>(null);
+
+  const effectiveReaderModeEnabled =
+    readerModeEnabled && !readerModeFallbackForArticle;
+  const isAutoScrolling = autoScrollEnabled && !autoScrollPausedForArticle;
 
   const currentSpeedPreset =
     AUTO_SCROLL_SPEED_PRESETS[autoScrollSpeedIndex] ??
     AUTO_SCROLL_SPEED_PRESETS[1];
 
   useEffect(() => {
-    setIsAutoScrolling(false);
+    setAutoScrollPausedForArticle(false);
+    setReaderModeFallbackForArticle(false);
+    setReaderModeNotice(null);
     setBilingualEnabled(false);
     setTranslationState({ status: 'idle', translatedCount: 0, totalCount: 0 });
-    setReaderModeEnabled(false);
-    setReaderModeNotice(null);
   }, [articleId]);
 
   const handleToggleReaderMode = useCallback(() => {
     setReaderModeNotice(null);
-    setReaderModeEnabled((prev) => !prev);
-  }, []);
+    if (effectiveReaderModeEnabled) {
+      setReaderModeFallbackForArticle(false);
+      void setReaderModeEnabled(false);
+    } else {
+      setReaderModeFallbackForArticle(false);
+      void setReaderModeEnabled(true);
+    }
+  }, [effectiveReaderModeEnabled, setReaderModeEnabled]);
 
   const handleReaderModeStateChange = useCallback(
     (event: NativeSyntheticEvent<MusubiWebViewReaderModeEvent>) => {
       const payload = event.nativeEvent;
       if (!payload.active) {
-        setReaderModeEnabled(false);
         if (payload.fallbackReason) {
+          // Only fall back for this article; preserve global readerModeEnabled for other articles.
+          setReaderModeFallbackForArticle(true);
           setReaderModeNotice(
             'この記事は本文を抽出できなかったため元ページで表示しています'
           );
         }
       } else {
+        setReaderModeFallbackForArticle(false);
         setReaderModeNotice(null);
       }
     },
@@ -149,24 +164,31 @@ export default function ArticleReaderScreen() {
   );
 
   const handleToggleAutoScroll = useCallback(() => {
-    setIsAutoScrolling((prev) => !prev);
-  }, []);
+    if (isAutoScrolling) {
+      setAutoScrollPausedForArticle(false);
+      void setAutoScrollEnabled(false);
+    } else {
+      setAutoScrollPausedForArticle(false);
+      void setAutoScrollEnabled(true);
+    }
+  }, [isAutoScrolling, setAutoScrollEnabled]);
 
-  const handleChangeAutoScrollSpeed = useCallback((delta: -1 | 1) => {
-    setAutoScrollSpeedIndex((prev) => {
+  const handleChangeAutoScrollSpeed = useCallback(
+    (delta: -1 | 1) => {
       const next = Math.max(
         0,
-        Math.min(AUTO_SCROLL_SPEED_PRESETS.length - 1, prev + delta)
+        Math.min(AUTO_SCROLL_SPEED_PRESETS.length - 1, autoScrollSpeedIndex + delta)
       );
-      lastAutoScrollSpeedIndex = next;
-      return next;
-    });
-  }, []);
+      void setAutoScrollSpeedIndex(next);
+    },
+    [autoScrollSpeedIndex, setAutoScrollSpeedIndex]
+  );
 
   const handleAutoScrollStateChange = useCallback(
     (event: NativeSyntheticEvent<MusubiWebViewAutoScrollEvent>) => {
       if (!event.nativeEvent.isScrolling) {
-        setIsAutoScrolling(false);
+        // Pause only for the current article (e.g. end_reached); keep global preference enabled for subsequent articles.
+        setAutoScrollPausedForArticle(true);
       }
     },
     []
@@ -699,7 +721,7 @@ export default function ArticleReaderScreen() {
         </View>
       ) : null}
 
-      {readerModeEnabled ? (
+      {effectiveReaderModeEnabled ? (
         <View
           testID="reader-typography-bar"
           style={[
@@ -815,7 +837,7 @@ export default function ArticleReaderScreen() {
           autoScrollEnabled={isAutoScrolling}
           autoScrollSpeed={currentSpeedPreset.pointsPerSecond}
           bilingualTranslationEnabled={bilingualEnabled}
-          readerModeEnabled={readerModeEnabled}
+          readerModeEnabled={effectiveReaderModeEnabled}
           readerFontSize={readerFontSize}
           readerLineHeight={readerLineHeight}
           onLoadStart={handleLoadStart}
@@ -829,18 +851,22 @@ export default function ArticleReaderScreen() {
           <Pressable
             testID="reader-mode-toggle"
             accessibilityRole="button"
-            accessibilityState={{ selected: readerModeEnabled }}
+            accessibilityState={{ selected: effectiveReaderModeEnabled }}
             accessibilityLabel={
-              readerModeEnabled ? '元ページ表示に戻す' : 'すっきり表示にする'
+              effectiveReaderModeEnabled
+                ? '元ページ表示に戻す'
+                : 'すっきり表示にする'
             }
             onPress={handleToggleReaderMode}
             style={[
               styles.floatingPill,
               {
-                backgroundColor: readerModeEnabled
+                backgroundColor: effectiveReaderModeEnabled
                   ? colors.accent
                   : colors.surface,
-                borderColor: readerModeEnabled ? colors.accent : colors.border,
+                borderColor: effectiveReaderModeEnabled
+                  ? colors.accent
+                  : colors.border,
               },
             ]}
           >
@@ -848,10 +874,10 @@ export default function ArticleReaderScreen() {
               numberOfLines={1}
               style={[
                 styles.autoScrollToggleText,
-                { color: readerModeEnabled ? '#FFFFFF' : colors.text },
+                { color: effectiveReaderModeEnabled ? '#FFFFFF' : colors.text },
               ]}
             >
-              {readerModeEnabled ? '📖 元ページ' : '📖 すっきり'}
+              {effectiveReaderModeEnabled ? '📖 元ページ' : '📖 すっきり'}
             </Text>
           </Pressable>
 

@@ -12,6 +12,7 @@ import { openDatabase, type SQLiteDatabaseLike } from '../data/database';
 import { ArticleRepository } from '../data/repositories/article-repository';
 import { CatalogRepository } from '../data/repositories/catalog-repository';
 import {
+  DEFAULT_AUTO_SCROLL_SPEED_INDEX,
   DEFAULT_READER_FONT_SIZE,
   DEFAULT_READER_LINE_HEIGHT,
   DEFAULT_USER_PREFETCH_BATCH_SIZE,
@@ -118,6 +119,9 @@ export interface AppDataContextValue {
   totalBlockedAds: number;
   readerFontSize: number;
   readerLineHeight: number;
+  readerModeEnabled: boolean;
+  autoScrollEnabled: boolean;
+  autoScrollSpeedIndex: number;
   dataVersion: number;
   sessionReadIds: ReadonlySet<string>;
   refreshSnapshot: () => Promise<void>;
@@ -133,6 +137,9 @@ export interface AppDataContextValue {
   setPrefetchBatchSize: (count: number) => Promise<void>;
   setReaderFontSize: (size: number) => Promise<void>;
   setReaderLineHeight: (lineHeight: number) => Promise<void>;
+  setReaderModeEnabled: (enabled: boolean) => Promise<void>;
+  setAutoScrollEnabled: (enabled: boolean) => Promise<void>;
+  setAutoScrollSpeedIndex: (index: number) => Promise<void>;
   recordBlockedAds: (delta: number) => Promise<void>;
   clearPrefetchCache: () => Promise<void>;
   listArticlesByPackAndCategory: (
@@ -331,6 +338,13 @@ export function AppDataProvider({
   const [readerLineHeight, setReaderLineHeightState] = useState<number>(
     DEFAULT_READER_LINE_HEIGHT
   );
+  const [readerModeEnabled, setReaderModeEnabledState] =
+    useState<boolean>(false);
+  const [autoScrollEnabled, setAutoScrollEnabledState] =
+    useState<boolean>(false);
+  const [autoScrollSpeedIndex, setAutoScrollSpeedIndexState] = useState<number>(
+    DEFAULT_AUTO_SCROLL_SPEED_INDEX
+  );
   const [dataVersion, setDataVersion] = useState(0);
   const [sessionReadIds, setSessionReadIds] = useState<ReadonlySet<string>>(
     () => new Set()
@@ -354,6 +368,9 @@ export function AppDataProvider({
       blockedTotal,
       savedReaderFontSize,
       savedReaderLineHeight,
+      savedReaderModeEnabled,
+      savedAutoScrollEnabled,
+      savedAutoScrollSpeedIndex,
     ] = await Promise.all([
       rt.catalogRepo.getResolvedFeeds(),
       rt.settingsRepo.listPackSettings(),
@@ -367,6 +384,9 @@ export function AppDataProvider({
       rt.settingsRepo.getTotalBlockedAds(),
       rt.settingsRepo.getReaderFontSize(),
       rt.settingsRepo.getReaderLineHeight(),
+      rt.settingsRepo.getReaderModeEnabled(),
+      rt.settingsRepo.getAutoScrollEnabled(),
+      rt.settingsRepo.getAutoScrollSpeedIndex(),
     ]);
 
     if (!mountedRef.current) {
@@ -386,6 +406,9 @@ export function AppDataProvider({
     setTotalBlockedAds(blockedTotal);
     setReaderFontSizeState(savedReaderFontSize);
     setReaderLineHeightState(savedReaderLineHeight);
+    setReaderModeEnabledState(savedReaderModeEnabled);
+    setAutoScrollEnabledState(savedAutoScrollEnabled);
+    setAutoScrollSpeedIndexState(savedAutoScrollSpeedIndex);
     setDataVersion((v) => v + 1);
     done(`feeds=${feeds.length} caches=${caches.length}`);
   }, []);
@@ -1071,6 +1094,57 @@ export function AppDataProvider({
     []
   );
 
+  const setReaderModeEnabled = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      const rt = runtimeRef.current;
+      if (!rt) {
+        return;
+      }
+      const saved = await rt.settingsRepo.setReaderModeEnabled(
+        enabled,
+        rt.now()
+      );
+      if (mountedRef.current) {
+        setReaderModeEnabledState(saved);
+      }
+    },
+    []
+  );
+
+  const setAutoScrollEnabled = useCallback(
+    async (enabled: boolean): Promise<void> => {
+      const rt = runtimeRef.current;
+      if (!rt) {
+        return;
+      }
+      const saved = await rt.settingsRepo.setAutoScrollEnabled(
+        enabled,
+        rt.now()
+      );
+      if (mountedRef.current) {
+        setAutoScrollEnabledState(saved);
+      }
+    },
+    []
+  );
+
+  const setAutoScrollSpeedIndex = useCallback(
+    async (index: number): Promise<void> => {
+      const rt = runtimeRef.current;
+      if (!rt) {
+        return;
+      }
+      const clamped = await rt.settingsRepo.setAutoScrollSpeedIndex(
+        index,
+        rt.now()
+      );
+      if (mountedRef.current) {
+        setAutoScrollSpeedIndexState(clamped);
+      }
+    },
+    []
+  );
+
   const recordBlockedAds = useCallback(async (delta: number): Promise<void> => {
     const rt = runtimeRef.current;
     if (!rt || !Number.isFinite(delta) || delta <= 0) {
@@ -1127,6 +1201,9 @@ export function AppDataProvider({
       totalBlockedAds,
       readerFontSize,
       readerLineHeight,
+      readerModeEnabled,
+      autoScrollEnabled,
+      autoScrollSpeedIndex,
       dataVersion,
       sessionReadIds,
       refreshSnapshot,
@@ -1138,6 +1215,9 @@ export function AppDataProvider({
       setPrefetchBatchSize,
       setReaderFontSize,
       setReaderLineHeight,
+      setReaderModeEnabled,
+      setAutoScrollEnabled,
+      setAutoScrollSpeedIndex,
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,
@@ -1182,6 +1262,9 @@ export function AppDataProvider({
       totalBlockedAds,
       readerFontSize,
       readerLineHeight,
+      readerModeEnabled,
+      autoScrollEnabled,
+      autoScrollSpeedIndex,
       dataVersion,
       sessionReadIds,
       refreshSnapshot,
@@ -1193,6 +1276,9 @@ export function AppDataProvider({
       setPrefetchBatchSize,
       setReaderFontSize,
       setReaderLineHeight,
+      setReaderModeEnabled,
+      setAutoScrollEnabled,
+      setAutoScrollSpeedIndex,
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,
