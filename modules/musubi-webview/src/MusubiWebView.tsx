@@ -38,6 +38,11 @@ export interface MusubiWebViewTranslationEvent {
   error?: string;
 }
 
+export interface MusubiWebViewReaderModeEvent {
+  active: boolean;
+  fallbackReason?: 'insufficient_content' | 'error';
+}
+
 export interface CompileAdBlockRulesResult {
   compiled: boolean;
   usedFallback: boolean;
@@ -59,6 +64,9 @@ export interface MusubiWebViewProps extends ViewProps {
   autoScrollEnabled?: boolean;
   autoScrollSpeed?: number;
   bilingualTranslationEnabled?: boolean;
+  readerModeEnabled?: boolean;
+  readerFontSize?: number;
+  readerLineHeight?: number;
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
@@ -66,6 +74,9 @@ export interface MusubiWebViewProps extends ViewProps {
   ) => void;
   onTranslationStateChange?: (
     event: NativeSyntheticEvent<MusubiWebViewTranslationEvent>
+  ) => void;
+  onReaderModeStateChange?: (
+    event: NativeSyntheticEvent<MusubiWebViewReaderModeEvent>
   ) => void;
 }
 
@@ -78,6 +89,9 @@ interface NativeMusubiWebViewProps extends ViewProps {
   autoScrollEnabled: boolean;
   autoScrollSpeed: number;
   bilingualTranslationEnabled: boolean;
+  readerModeEnabled: boolean;
+  readerFontSize: number;
+  readerLineHeight: number;
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
@@ -85,6 +99,9 @@ interface NativeMusubiWebViewProps extends ViewProps {
   ) => void;
   onTranslationStateChange?: (
     event: NativeSyntheticEvent<MusubiWebViewTranslationEvent>
+  ) => void;
+  onReaderModeStateChange?: (
+    event: NativeSyntheticEvent<MusubiWebViewReaderModeEvent>
   ) => void;
 }
 
@@ -142,10 +159,14 @@ export function MusubiWebView({
   autoScrollEnabled = false,
   autoScrollSpeed = 40,
   bilingualTranslationEnabled = false,
+  readerModeEnabled = false,
+  readerFontSize = 17,
+  readerLineHeight = 1.75,
   onLoadStart,
   onLoadEnd,
   onAutoScrollStateChange,
   onTranslationStateChange,
+  onReaderModeStateChange,
   style,
   ...viewProps
 }: MusubiWebViewProps): JSX.Element {
@@ -178,10 +199,14 @@ export function MusubiWebView({
         autoScrollEnabled={autoScrollEnabled}
         autoScrollSpeed={autoScrollSpeed}
         bilingualTranslationEnabled={bilingualTranslationEnabled}
+        readerModeEnabled={readerModeEnabled}
+        readerFontSize={readerFontSize}
+        readerLineHeight={readerLineHeight}
         onLoadStart={onLoadStart}
         onLoadEnd={onLoadEnd}
         onAutoScrollStateChange={onAutoScrollStateChange}
         onTranslationStateChange={onTranslationStateChange}
+        onReaderModeStateChange={onReaderModeStateChange}
       />
     );
   }

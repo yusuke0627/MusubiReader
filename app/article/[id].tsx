@@ -5,6 +5,7 @@ import {
   Linking,
   type NativeSyntheticEvent,
   Pressable,
+  ScrollView,
   Share,
   StyleSheet,
   Text,
@@ -16,8 +17,13 @@ import {
   MusubiWebView,
   type MusubiWebViewAutoScrollEvent,
   type MusubiWebViewLoadEndEvent,
+  type MusubiWebViewReaderModeEvent,
   type MusubiWebViewTranslationEvent,
 } from '../../modules/musubi-webview/src';
+import {
+  READER_FONT_SIZE_OPTIONS,
+  READER_LINE_HEIGHT_OPTIONS,
+} from '../../src/data/repositories/settings-repository';
 import type { Article } from '../../src/domain/types';
 import { useAppData } from '../../src/state/app-context';
 import { useThemeColors } from '../../src/theme/tokens';
@@ -30,8 +36,6 @@ export const AUTO_SCROLL_SPEED_PRESETS = [
   { label: '2.0x', pointsPerSecond: 88 },
   { label: '2.5x', pointsPerSecond: 120 },
 ] as const;
-
-let lastAutoScrollSpeedIndex = 1;
 
 function normalizeParamId(rawId: string | string[] | undefined): string {
   const value = Array.isArray(rawId) ? rawId[0] : rawId;
@@ -48,6 +52,16 @@ export default function ArticleReaderScreen() {
   const {
     isReady,
     initError,
+    readerFontSize,
+    readerLineHeight,
+    readerModeEnabled,
+    autoScrollEnabled,
+    autoScrollSpeedIndex,
+    setReaderFontSize,
+    setReaderLineHeight,
+    setReaderModeEnabled,
+    setAutoScrollEnabled,
+    setAutoScrollSpeedIndex,
     getArticleById,
     getCacheEntry,
     recordArticleRead,
@@ -65,10 +79,8 @@ export default function ArticleReaderScreen() {
   const [blockedCount, setBlockedCount] = useState<number | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [isTogglingSave, setIsTogglingSave] = useState(false);
-  const [isAutoScrolling, setIsAutoScrolling] = useState(false);
-  const [autoScrollSpeedIndex, setAutoScrollSpeedIndex] = useState(
-    lastAutoScrollSpeedIndex
-  );
+  const [autoScrollPausedForArticle, setAutoScrollPausedForArticle] =
+    useState(false);
   const [bilingualEnabled, setBilingualEnabled] = useState(false);
   const [translationState, setTranslationState] =
     useState<MusubiWebViewTranslationEvent>({
@@ -76,16 +88,55 @@ export default function ArticleReaderScreen() {
       translatedCount: 0,
       totalCount: 0,
     });
+  const [readerModeFallbackForArticle, setReaderModeFallbackForArticle] =
+    useState(false);
+  const [readerModeNotice, setReaderModeNotice] = useState<string | null>(null);
+
+  const effectiveReaderModeEnabled =
+    readerModeEnabled && !readerModeFallbackForArticle;
+  const isAutoScrolling = autoScrollEnabled && !autoScrollPausedForArticle;
 
   const currentSpeedPreset =
     AUTO_SCROLL_SPEED_PRESETS[autoScrollSpeedIndex] ??
     AUTO_SCROLL_SPEED_PRESETS[1];
 
   useEffect(() => {
-    setIsAutoScrolling(false);
+    setAutoScrollPausedForArticle(false);
+    setReaderModeFallbackForArticle(false);
+    setReaderModeNotice(null);
     setBilingualEnabled(false);
     setTranslationState({ status: 'idle', translatedCount: 0, totalCount: 0 });
   }, [articleId]);
+
+  const handleToggleReaderMode = useCallback(() => {
+    setReaderModeNotice(null);
+    if (effectiveReaderModeEnabled) {
+      setReaderModeFallbackForArticle(false);
+      void setReaderModeEnabled(false);
+    } else {
+      setReaderModeFallbackForArticle(false);
+      void setReaderModeEnabled(true);
+    }
+  }, [effectiveReaderModeEnabled, setReaderModeEnabled]);
+
+  const handleReaderModeStateChange = useCallback(
+    (event: NativeSyntheticEvent<MusubiWebViewReaderModeEvent>) => {
+      const payload = event.nativeEvent;
+      if (!payload.active) {
+        if (payload.fallbackReason) {
+          // Only fall back for this article; preserve global readerModeEnabled for other articles.
+          setReaderModeFallbackForArticle(true);
+          setReaderModeNotice(
+            'この記事は本文を抽出できなかったため元ページで表示しています'
+          );
+        }
+      } else {
+        setReaderModeFallbackForArticle(false);
+        setReaderModeNotice(null);
+      }
+    },
+    []
+  );
 
   const handleToggleBilingualTranslation = useCallback(() => {
     setBilingualEnabled((prev) => {
@@ -113,24 +164,31 @@ export default function ArticleReaderScreen() {
   );
 
   const handleToggleAutoScroll = useCallback(() => {
-    setIsAutoScrolling((prev) => !prev);
-  }, []);
+    if (isAutoScrolling) {
+      setAutoScrollPausedForArticle(false);
+      void setAutoScrollEnabled(false);
+    } else {
+      setAutoScrollPausedForArticle(false);
+      void setAutoScrollEnabled(true);
+    }
+  }, [isAutoScrolling, setAutoScrollEnabled]);
 
-  const handleChangeAutoScrollSpeed = useCallback((delta: -1 | 1) => {
-    setAutoScrollSpeedIndex((prev) => {
+  const handleChangeAutoScrollSpeed = useCallback(
+    (delta: -1 | 1) => {
       const next = Math.max(
         0,
-        Math.min(AUTO_SCROLL_SPEED_PRESETS.length - 1, prev + delta)
+        Math.min(AUTO_SCROLL_SPEED_PRESETS.length - 1, autoScrollSpeedIndex + delta)
       );
-      lastAutoScrollSpeedIndex = next;
-      return next;
-    });
-  }, []);
+      void setAutoScrollSpeedIndex(next);
+    },
+    [autoScrollSpeedIndex, setAutoScrollSpeedIndex]
+  );
 
   const handleAutoScrollStateChange = useCallback(
     (event: NativeSyntheticEvent<MusubiWebViewAutoScrollEvent>) => {
       if (!event.nativeEvent.isScrolling) {
-        setIsAutoScrolling(false);
+        // Pause only for the current article (e.g. end_reached); keep global preference enabled for subsequent articles.
+        setAutoScrollPausedForArticle(true);
       }
     },
     []
@@ -643,6 +701,132 @@ export default function ArticleReaderScreen() {
         </View>
       ) : null}
 
+      {readerModeNotice ? (
+        <View
+          testID="reader-mode-notice"
+          style={[
+            styles.statusBanner,
+            {
+              backgroundColor: colors.surfaceSecondary,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={2}
+            style={[styles.statusBannerText, { color: colors.textSecondary }]}
+          >
+            {readerModeNotice}
+          </Text>
+        </View>
+      ) : null}
+
+      {effectiveReaderModeEnabled ? (
+        <View
+          testID="reader-typography-bar"
+          style={[
+            styles.typographyBar,
+            {
+              backgroundColor: colors.surface,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <ScrollView
+            horizontal
+            showsHorizontalScrollIndicator={false}
+            contentContainerStyle={styles.typographyBarContent}
+          >
+            <Text
+              style={[styles.typographyLabel, { color: colors.textSecondary }]}
+            >
+              文字
+            </Text>
+            {READER_FONT_SIZE_OPTIONS.map((opt) => {
+              const selected = readerFontSize === opt.size;
+              return (
+                <Pressable
+                  key={opt.size}
+                  testID={`reader-font-size-${opt.size}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => void setReaderFontSize(opt.size)}
+                  style={[
+                    styles.typographyChip,
+                    {
+                      backgroundColor: selected
+                        ? colors.accentSoft
+                        : colors.surfaceSecondary,
+                      borderColor: selected ? colors.accent : colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.typographyChipText,
+                      {
+                        color: selected
+                          ? colors.accentText
+                          : colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+
+            <View
+              style={[
+                styles.typographyDivider,
+                { backgroundColor: colors.border },
+              ]}
+            />
+
+            <Text
+              style={[styles.typographyLabel, { color: colors.textSecondary }]}
+            >
+              行間
+            </Text>
+            {READER_LINE_HEIGHT_OPTIONS.map((opt) => {
+              const selected = Math.abs(readerLineHeight - opt.value) < 0.01;
+              return (
+                <Pressable
+                  key={opt.value}
+                  testID={`reader-line-height-${opt.value}`}
+                  accessibilityRole="button"
+                  accessibilityState={{ selected }}
+                  onPress={() => void setReaderLineHeight(opt.value)}
+                  style={[
+                    styles.typographyChip,
+                    {
+                      backgroundColor: selected
+                        ? colors.accentSoft
+                        : colors.surfaceSecondary,
+                      borderColor: selected ? colors.accent : colors.border,
+                    },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.typographyChipText,
+                      {
+                        color: selected
+                          ? colors.accentText
+                          : colors.textSecondary,
+                      },
+                    ]}
+                  >
+                    {opt.label}
+                  </Text>
+                </Pressable>
+              );
+            })}
+          </ScrollView>
+        </View>
+      ) : null}
+
       <View style={styles.webViewWrapper}>
         <MusubiWebView
           style={styles.webView}
@@ -653,49 +837,88 @@ export default function ArticleReaderScreen() {
           autoScrollEnabled={isAutoScrolling}
           autoScrollSpeed={currentSpeedPreset.pointsPerSecond}
           bilingualTranslationEnabled={bilingualEnabled}
+          readerModeEnabled={effectiveReaderModeEnabled}
+          readerFontSize={readerFontSize}
+          readerLineHeight={readerLineHeight}
           onLoadStart={handleLoadStart}
           onLoadEnd={handleLoadEnd}
           onAutoScrollStateChange={handleAutoScrollStateChange}
           onTranslationStateChange={handleTranslationStateChange}
+          onReaderModeStateChange={handleReaderModeStateChange}
         />
 
-        <Pressable
-          testID="reader-bilingual-toggle"
-          accessibilityRole="button"
-          accessibilityState={{ selected: bilingualEnabled }}
-          accessibilityLabel={
-            bilingualEnabled ? '日本語対訳を解除' : '日本語対訳を表示'
-          }
-          onPress={handleToggleBilingualTranslation}
-          style={[
-            styles.bilingualPill,
-            {
-              backgroundColor: bilingualEnabled
-                ? colors.accent
-                : colors.surface,
-              borderColor: bilingualEnabled ? colors.accent : colors.border,
-            },
-          ]}
-        >
-          {bilingualEnabled && translationState.status === 'translating' ? (
-            <ActivityIndicator size="small" color="#FFFFFF" />
-          ) : null}
-          <Text
-            numberOfLines={1}
+        <View style={styles.leftFloatingPills}>
+          <Pressable
+            testID="reader-mode-toggle"
+            accessibilityRole="button"
+            accessibilityState={{ selected: effectiveReaderModeEnabled }}
+            accessibilityLabel={
+              effectiveReaderModeEnabled
+                ? '元ページ表示に戻す'
+                : 'すっきり表示にする'
+            }
+            onPress={handleToggleReaderMode}
             style={[
-              styles.autoScrollToggleText,
-              { color: bilingualEnabled ? '#FFFFFF' : colors.text },
+              styles.floatingPill,
+              {
+                backgroundColor: effectiveReaderModeEnabled
+                  ? colors.accent
+                  : colors.surface,
+                borderColor: effectiveReaderModeEnabled
+                  ? colors.accent
+                  : colors.border,
+              },
             ]}
           >
-            {bilingualEnabled
-              ? translationState.status === 'translating'
-                ? translationState.totalCount > 0
-                  ? `翻訳中 ${translationState.translatedCount}/${translationState.totalCount}`
-                  : '翻訳中…'
-                : '🌐 対訳中'
-              : '🌐 対訳'}
-          </Text>
-        </Pressable>
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.autoScrollToggleText,
+                { color: effectiveReaderModeEnabled ? '#FFFFFF' : colors.text },
+              ]}
+            >
+              {effectiveReaderModeEnabled ? '📖 元ページ' : '📖 すっきり'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            testID="reader-bilingual-toggle"
+            accessibilityRole="button"
+            accessibilityState={{ selected: bilingualEnabled }}
+            accessibilityLabel={
+              bilingualEnabled ? '日本語対訳を解除' : '日本語対訳を表示'
+            }
+            onPress={handleToggleBilingualTranslation}
+            style={[
+              styles.floatingPill,
+              {
+                backgroundColor: bilingualEnabled
+                  ? colors.accent
+                  : colors.surface,
+                borderColor: bilingualEnabled ? colors.accent : colors.border,
+              },
+            ]}
+          >
+            {bilingualEnabled && translationState.status === 'translating' ? (
+              <ActivityIndicator size="small" color="#FFFFFF" />
+            ) : null}
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.autoScrollToggleText,
+                { color: bilingualEnabled ? '#FFFFFF' : colors.text },
+              ]}
+            >
+              {bilingualEnabled
+                ? translationState.status === 'translating'
+                  ? translationState.totalCount > 0
+                    ? `翻訳中 ${translationState.translatedCount}/${translationState.totalCount}`
+                    : '翻訳中…'
+                  : '🌐 対訳中'
+                : '🌐 対訳'}
+            </Text>
+          </Pressable>
+        </View>
 
         <View
           testID="reader-autoscroll-pill"
@@ -789,16 +1012,21 @@ const styles = StyleSheet.create({
   webView: {
     flex: 1,
   },
-  bilingualPill: {
+  leftFloatingPills: {
     position: 'absolute',
     left: 14,
     bottom: 14,
     flexDirection: 'row',
     alignItems: 'center',
+    gap: 8,
+  },
+  floatingPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 6,
     borderRadius: 999,
     borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 13,
+    paddingHorizontal: 12,
     paddingVertical: 8,
     minHeight: 38,
     shadowColor: '#000000',
@@ -806,6 +1034,36 @@ const styles = StyleSheet.create({
     shadowRadius: 8,
     shadowOffset: { width: 0, height: 3 },
     elevation: 4,
+  },
+  typographyBar: {
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  typographyBarContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+  },
+  typographyLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    marginRight: 2,
+  },
+  typographyChip: {
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 4,
+  },
+  typographyChipText: {
+    fontSize: 12,
+    fontWeight: '600',
+  },
+  typographyDivider: {
+    width: StyleSheet.hairlineWidth,
+    height: 16,
+    marginHorizontal: 4,
   },
   autoScrollPill: {
     position: 'absolute',

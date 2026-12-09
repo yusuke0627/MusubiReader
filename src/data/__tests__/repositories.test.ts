@@ -816,4 +816,42 @@ describe('SettingsRepository', () => {
       raw.close();
     }
   });
+
+  test('SettingsRepository persists and clamps reader font size and line height', async () => {
+    const { adapter, raw } = createInMemorySQLiteAdapter();
+    try {
+      const db = await openDatabase(adapter);
+      const settingsRepo = new SettingsRepository(db);
+
+      expect(await settingsRepo.getReaderFontSize()).toBe(17);
+      expect(await settingsRepo.getReaderLineHeight()).toBe(1.75);
+
+      expect(await settingsRepo.setReaderFontSize(20, 1000)).toBe(20);
+      expect(await settingsRepo.getReaderFontSize()).toBe(20);
+      expect(await settingsRepo.setReaderFontSize(5, 2000)).toBe(12);
+      expect(await settingsRepo.setReaderFontSize(99, 3000)).toBe(28);
+
+      expect(await settingsRepo.setReaderLineHeight(2.0, 4000)).toBe(2.0);
+      expect(await settingsRepo.getReaderLineHeight()).toBe(2.0);
+      expect(await settingsRepo.setReaderLineHeight(0.5, 5000)).toBe(1.3);
+      expect(await settingsRepo.setReaderLineHeight(5.0, 6000)).toBe(2.4);
+
+      expect(await settingsRepo.getReaderModeEnabled()).toBe(false);
+      expect(await settingsRepo.setReaderModeEnabled(true, 7000)).toBe(true);
+      expect(await settingsRepo.getReaderModeEnabled()).toBe(true);
+      expect(await settingsRepo.setReaderModeEnabled(false, 8000)).toBe(false);
+
+      expect(await settingsRepo.getAutoScrollEnabled()).toBe(false);
+      expect(await settingsRepo.setAutoScrollEnabled(true, 9000)).toBe(true);
+      expect(await settingsRepo.getAutoScrollEnabled()).toBe(true);
+
+      expect(await settingsRepo.getAutoScrollSpeedIndex()).toBe(1);
+      expect(await settingsRepo.setAutoScrollSpeedIndex(3, 10000)).toBe(3);
+      expect(await settingsRepo.getAutoScrollSpeedIndex()).toBe(3);
+      expect(await settingsRepo.setAutoScrollSpeedIndex(-5, 11000)).toBe(0);
+      expect(await settingsRepo.setAutoScrollSpeedIndex(99, 12000)).toBe(4);
+    } finally {
+      raw.close();
+    }
+  });
 });

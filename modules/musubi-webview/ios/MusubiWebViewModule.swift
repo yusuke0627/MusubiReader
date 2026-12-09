@@ -16,7 +16,7 @@ public final class MusubiWebViewModule: Module {
     }
 
     View(MusubiWebView.self) {
-      Events("onLoadStart", "onLoadEnd", "onAutoScrollStateChange", "onTranslationStateChange")
+      Events("onLoadStart", "onLoadEnd", "onAutoScrollStateChange", "onTranslationStateChange", "onReaderModeStateChange")
 
       Prop("url") { (view, url: String?) in
         view.url = url ?? ""
@@ -48,6 +48,18 @@ public final class MusubiWebViewModule: Module {
 
       Prop("bilingualTranslationEnabled", false) { (view, enabled: Bool) in
         view.bilingualTranslationEnabled = enabled
+      }
+
+      Prop("readerModeEnabled", false) { (view, enabled: Bool) in
+        view.readerModeEnabled = enabled
+      }
+
+      Prop("readerFontSize", 17.0) { (view, size: Double) in
+        view.readerFontSize = min(max(size, 12.0), 28.0)
+      }
+
+      Prop("readerLineHeight", 1.75) { (view, lineHeight: Double) in
+        view.readerLineHeight = min(max(lineHeight, 1.3), 2.4)
       }
 
       OnViewDidUpdateProps { view in

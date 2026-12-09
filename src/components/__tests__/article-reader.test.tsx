@@ -767,4 +767,162 @@ describe('ArticleReaderScreen', () => {
     });
     close();
   });
+
+  test('toggles clean reader mode, persists font size & line height, and handles extraction fallback', async () => {
+    const { articleRepo, runtime, close } = await setupHarness();
+    const settingsRepo = runtime.settingsRepo!;
+    const article = makeSampleArticle({ id: 'art-reader-mode' });
+    await articleRepo.upsertArticles([article]);
+    mockRouteParams = { id: 'art-reader-mode' };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    // Initially reader mode is OFF and typography bar is hidden
+    expect(capturedWebViewProps?.readerModeEnabled).toBe(false);
+    expect(capturedWebViewProps?.readerFontSize).toBe(17);
+    expect(capturedWebViewProps?.readerLineHeight).toBe(1.75);
+    expect(queryByTestId(root.container, 'reader-typography-bar')).toBeNull();
+
+    // Toggle ON -> passes readerModeEnabled=true and reveals typography bar
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-mode-toggle'));
+    });
+    expect(capturedWebViewProps?.readerModeEnabled).toBe(true);
+    expect(findByTestId(root.container, 'reader-typography-bar')).toBeTruthy();
+
+    // Change font size to 20px (大) and line height to 2.0 (広) -> reflected & persisted
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-font-size-20'));
+      pressNode(findByTestId(root.container, 'reader-line-height-2'));
+    });
+    await flushEffects();
+    expect(capturedWebViewProps?.readerFontSize).toBe(20);
+    expect(capturedWebViewProps?.readerLineHeight).toBe(2.0);
+    expect(await settingsRepo.getReaderFontSize()).toBe(20);
+    expect(await settingsRepo.getReaderLineHeight()).toBe(2.0);
+
+    // Native reports extraction fallback -> turns toggle back OFF and displays notice
+    const onReaderModeStateChange = capturedWebViewProps?.onReaderModeStateChange as
+      | ((event: {
+          nativeEvent: { active: boolean; fallbackReason?: 'insufficient_content' | 'error' };
+        }) => void)
+      | undefined;
+
+    await act(async () => {
+      onReaderModeStateChange?.({
+        nativeEvent: { active: false, fallbackReason: 'insufficient_content' },
+      });
+    });
+    expect(capturedWebViewProps?.readerModeEnabled).toBe(false);
+    expect(queryByTestId(root.container, 'reader-typography-bar')).toBeNull();
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-mode-notice'))
+    ).toContain('元ページで表示');
+
+    await act(async () => {
+      root.unmount();
+    });
+    close();
+  });
+
+  test('persists clean reader mode and auto-scroll settings across leaving and opening another site article', async () => {
+    const { articleRepo, runtime, close } = await setupHarness();
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'art-site-a',
+        siteId: 'site-a',
+        siteName: 'サイトA',
+        url: 'https://site-a.example/1',
+      }),
+      makeSampleArticle({
+        id: 'art-site-b',
+        siteId: 'site-b',
+        siteName: 'サイトB',
+        url: 'https://site-b.example/2',
+      }),
+    ]);
+
+    // 1. Open article A and turn ON reader mode + auto-scroll at 1.5x
+    mockRouteParams = { id: 'art-site-a' };
+    const root1 = createRoot();
+    await act(async () => {
+      root1.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    await act(async () => {
+      pressNode(findByTestId(root1.container, 'reader-mode-toggle'));
+      pressNode(findByTestId(root1.container, 'reader-autoscroll-toggle'));
+    });
+    await flushEffects();
+    await act(async () => {
+      pressNode(findByTestId(root1.container, 'reader-autoscroll-faster'));
+    });
+    await flushEffects();
+
+    expect(capturedWebViewProps?.readerModeEnabled).toBe(true);
+    expect(capturedWebViewProps?.autoScrollEnabled).toBe(true);
+    expect(capturedWebViewProps?.autoScrollSpeed).toBe(62);
+
+    // Even if article A falls back or reaches end, global preferences stay ON
+    const onReaderModeStateChange = capturedWebViewProps?.onReaderModeStateChange as
+      | ((event: { nativeEvent: { active: boolean; fallbackReason?: string } }) => void)
+      | undefined;
+    const onAutoScrollStateChange = capturedWebViewProps?.onAutoScrollStateChange as
+      | ((event: { nativeEvent: { isScrolling: boolean; reason?: string } }) => void)
+      | undefined;
+    await act(async () => {
+      onReaderModeStateChange?.({
+        nativeEvent: { active: false, fallbackReason: 'insufficient_content' },
+      });
+      onAutoScrollStateChange?.({
+        nativeEvent: { isScrolling: false, reason: 'end_reached' },
+      });
+    });
+    expect(capturedWebViewProps?.readerModeEnabled).toBe(false);
+    expect(capturedWebViewProps?.autoScrollEnabled).toBe(false);
+
+    // Leave article A (unmount)
+    await act(async () => {
+      root1.unmount();
+    });
+    await flushEffects();
+
+    // 2. Open article B on a different site (fresh mount) -> settings continue!
+    mockRouteParams = { id: 'art-site-b' };
+    const root2 = createRoot();
+    await act(async () => {
+      root2.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(capturedWebViewProps?.url).toBe('https://site-b.example/2');
+    expect(capturedWebViewProps?.readerModeEnabled).toBe(true);
+    expect(capturedWebViewProps?.autoScrollEnabled).toBe(true);
+    expect(capturedWebViewProps?.autoScrollSpeed).toBe(62);
+
+    await act(async () => {
+      root2.unmount();
+    });
+    close();
+  });
 });

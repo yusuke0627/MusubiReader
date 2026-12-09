@@ -94,17 +94,26 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   var autoScrollEnabled: Bool = false
   var autoScrollSpeed: Double = 40.0
   var bilingualTranslationEnabled: Bool = false
+  var readerModeEnabled: Bool = false
+  var readerFontSize: Double = 17.0
+  var readerLineHeight: Double = 1.75
 
   let onLoadStart = EventDispatcher()
   let onLoadEnd = EventDispatcher()
   let onAutoScrollStateChange = EventDispatcher()
   let onTranslationStateChange = EventDispatcher()
+  let onReaderModeStateChange = EventDispatcher()
 
   private let webView: WKWebView
   private var displayLink: CADisplayLink?
   private var lastAutoScrollTimestamp: CFTimeInterval?
   private var didDisableIdleTimer = false
   private var appliedBilingualTranslationEnabled: Bool = false
+  private var appliedReaderModeEnabled: Bool = false
+  private var appliedReaderFontSize: Double = 17.0
+  private var appliedReaderLineHeight: Double = 1.75
+  private var readerRevealFallbackWorkItem: DispatchWorkItem?
+  private var readerReadyReportedForCurrentLoad = false
   private var translationGeneration: UInt64 = 0
   private var translationHostController: UIViewController?
   private var translationBridgeBox: AnyObject?
@@ -132,6 +141,10 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
 
     createdWebView.navigationDelegate = self
     createdWebView.uiDelegate = self
+    createdWebView.configuration.userContentController.add(
+      MusubiWeakScriptMessageHandler(target: self),
+      name: "musubiReaderReady"
+    )
     addSubview(createdWebView)
 
     NotificationCenter.default.addObserver(
@@ -144,6 +157,12 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
 
   deinit {
     NotificationCenter.default.removeObserver(self)
+    readerRevealFallbackWorkItem?.cancel()
+    readerRevealFallbackWorkItem = nil
+    let controller = webView.configuration.userContentController
+    Task { @MainActor in
+      controller.removeScriptMessageHandler(forName: "musubiReaderReady")
+    }
     displayLink?.invalidate()
     displayLink = nil
     if didDisableIdleTimer {
@@ -266,11 +285,30 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     let adBlockChanged = adBlockEnabled != appliedAdBlockEnabled
     let preferCacheChanged = preferOfflineCache != appliedPreferOfflineCache
     let translationChanged = bilingualTranslationEnabled != appliedBilingualTranslationEnabled
+    let readerModeChanged = readerModeEnabled != appliedReaderModeEnabled
+    let readerTypographyChanged =
+      readerFontSize != appliedReaderFontSize ||
+      readerLineHeight != appliedReaderLineHeight
 
     if !urlChanged && !adBlockChanged && !preferCacheChanged {
       if translationChanged {
         appliedBilingualTranslationEnabled = bilingualTranslationEnabled
         updateBilingualTranslationState()
+      }
+      if readerModeChanged {
+        appliedReaderModeEnabled = readerModeEnabled
+        appliedReaderFontSize = readerFontSize
+        appliedReaderLineHeight = readerLineHeight
+        if !readerModeEnabled {
+          revealWebViewAfterReaderTransition(animated: false)
+        }
+        updateReaderModeState()
+      } else if readerTypographyChanged {
+        appliedReaderFontSize = readerFontSize
+        appliedReaderLineHeight = readerLineHeight
+        if readerModeEnabled {
+          updateReaderModeTypography()
+        }
       }
       if initialLoadFailed && !isShowingOfflineFallback && !hasAttemptedOfflineFallback {
         _ = loadOfflineHtmlIfAvailable(baseUrlString: normalizedUrl)
@@ -281,6 +319,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     if urlChanged || preferCacheChanged {
       cancelAndClearBilingualTranslation(emitIdle: appliedBilingualTranslationEnabled)
       appliedBilingualTranslationEnabled = bilingualTranslationEnabled
+      appliedReaderModeEnabled = readerModeEnabled
+      appliedReaderFontSize = readerFontSize
+      appliedReaderLineHeight = readerLineHeight
       loadedUrl = normalizedUrl
       appliedPreferOfflineCache = preferOfflineCache
       allowedOfflineDirectory = nil
@@ -487,6 +528,65 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       )
       controller.addUserScript(script)
     }
+    if readerModeEnabled {
+      let fontSize = min(max(readerFontSize, 12.0), 28.0)
+      let lineHeight = min(max(readerLineHeight, 1.3), 2.4)
+      let readerSource = """
+        (function() {
+          var res = \(Self.buildEnableReaderModeScript(fontSize: fontSize, lineHeight: lineHeight));
+          try {
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.musubiReaderReady) {
+              window.webkit.messageHandlers.musubiReaderReady.postMessage(res || { active: false, fallbackReason: 'error' });
+            }
+          } catch (e) {}
+        })();
+      """
+      let readerScript = WKUserScript(
+        source: readerSource,
+        injectionTime: .atDocumentEnd,
+        forMainFrameOnly: true
+      )
+      controller.addUserScript(readerScript)
+    }
+  }
+
+  private func hideWebViewForReaderTransitionIfNeeded() {
+    readerRevealFallbackWorkItem?.cancel()
+    readerRevealFallbackWorkItem = nil
+    readerReadyReportedForCurrentLoad = false
+
+    guard readerModeEnabled else {
+      revealWebViewAfterReaderTransition(animated: false)
+      return
+    }
+
+    backgroundColor = UIColor { traitCollection in
+      traitCollection.userInterfaceStyle == .dark
+        ? UIColor(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x16 / 255.0, alpha: 1.0)
+        : UIColor(red: 0xFA / 255.0, green: 0xF9 / 255.0, blue: 0xF6 / 255.0, alpha: 1.0)
+    }
+    webView.alpha = 0.0
+
+    let fallback = DispatchWorkItem { [weak self] in
+      self?.revealWebViewAfterReaderTransition(animated: true)
+    }
+    readerRevealFallbackWorkItem = fallback
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: fallback)
+  }
+
+  private func revealWebViewAfterReaderTransition(animated: Bool) {
+    readerRevealFallbackWorkItem?.cancel()
+    readerRevealFallbackWorkItem = nil
+    guard webView.alpha < 0.99 else {
+      return
+    }
+    if animated {
+      UIView.animate(withDuration: 0.12) {
+        self.webView.alpha = 1.0
+      }
+    } else {
+      webView.alpha = 1.0
+    }
   }
 
   private func loadCurrentTarget(_ targetUrlString: String) {
@@ -514,6 +614,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     }
 
     loadStartedAt = CACurrentMediaTime()
+    hideWebViewForReaderTransitionIfNeeded()
     var request = URLRequest(url: targetUrl)
     request.timeoutInterval = 15
     if ignoreHttpCache {
@@ -673,6 +774,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     hasAttemptedOfflineFallback = true
     isShowingOfflineFallback = true
     loadStartedAt = CACurrentMediaTime()
+    hideWebViewForReaderTransitionIfNeeded()
     if !isLoadInProgress {
       isLoadInProgress = true
       onLoadStart(["url": baseUrlString])
@@ -715,6 +817,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     let durationMs = elapsedDurationMs()
     loadStartedAt = nil
     isLoadInProgress = false
+    revealWebViewAfterReaderTransition(animated: false)
     onLoadEnd([
       "url": currentUrl,
       "success": false,
@@ -790,6 +893,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         "durationMs": durationMs,
         "blockedCount": 0
       ])
+      if self.readerModeEnabled {
+        self.applyReaderModeInPage()
+      }
       if bilingualTranslationEnabled {
         startBilingualTranslationIfReady()
       }
@@ -812,11 +918,352 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
           "durationMs": durationMs,
           "blockedCount": count
         ])
+        if self.readerModeEnabled {
+          self.applyReaderModeInPage()
+        }
         if self.bilingualTranslationEnabled {
           self.startBilingualTranslationIfReady()
         }
       }
     }
+  }
+
+  // MARK: - Reader Mode
+
+  private func updateReaderModeState() {
+    guard hasFinishedInitialLoad else {
+      return
+    }
+    if readerModeEnabled {
+      applyReaderModeInPage()
+    } else {
+      disableReaderModeInPage()
+    }
+  }
+
+  private func updateReaderModeTypography() {
+    guard hasFinishedInitialLoad, readerModeEnabled else {
+      return
+    }
+    let fontSize = min(max(readerFontSize, 12.0), 28.0)
+    let lineHeight = min(max(readerLineHeight, 1.3), 2.4)
+    let script = """
+      (function() {
+        var root = document.documentElement;
+        if (!root) return;
+        root.style.setProperty('--musubi-reader-font-size', '\(fontSize)px');
+        root.style.setProperty('--musubi-reader-line-height', '\(lineHeight)');
+      })();
+    """
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func applyReaderModeInPage() {
+    let fontSize = min(max(readerFontSize, 12.0), 28.0)
+    let lineHeight = min(max(readerLineHeight, 1.3), 2.4)
+    let script = Self.buildEnableReaderModeScript(fontSize: fontSize, lineHeight: lineHeight)
+    webView.evaluateJavaScript(script) { [weak self] result, error in
+      Task { @MainActor in
+        guard let self else { return }
+        if error != nil {
+          self.readerModeEnabled = false
+          self.appliedReaderModeEnabled = false
+          self.revealWebViewAfterReaderTransition(animated: true)
+          self.onReaderModeStateChange([
+            "active": false,
+            "fallbackReason": "error"
+          ])
+          return
+        }
+        guard let dict = result as? [String: Any],
+              let active = dict["active"] as? Bool else {
+          self.readerModeEnabled = false
+          self.appliedReaderModeEnabled = false
+          self.revealWebViewAfterReaderTransition(animated: true)
+          self.onReaderModeStateChange([
+            "active": false,
+            "fallbackReason": "error"
+          ])
+          return
+        }
+        if !active {
+          self.readerModeEnabled = false
+          self.appliedReaderModeEnabled = false
+          let reason = (dict["fallbackReason"] as? String) ?? "insufficient_content"
+          self.revealWebViewAfterReaderTransition(animated: true)
+          self.onReaderModeStateChange([
+            "active": false,
+            "fallbackReason": reason
+          ])
+          return
+        }
+        self.revealWebViewAfterReaderTransition(animated: true)
+        self.onReaderModeStateChange([
+          "active": true
+        ])
+      }
+    }
+  }
+
+  private func disableReaderModeInPage() {
+    let script = #"""
+      (function() {
+        try {
+          document.documentElement.classList.remove('musubi-reader-active');
+          var overlay = document.getElementById('musubi-reader-overlay');
+          if (overlay && overlay.parentNode) {
+            overlay.parentNode.removeChild(overlay);
+          }
+          if (typeof window.__musubiReaderSavedScrollY === 'number') {
+            window.scrollTo(0, window.__musubiReaderSavedScrollY);
+            delete window.__musubiReaderSavedScrollY;
+          }
+        } catch (e) {}
+      })();
+    """#
+    webView.evaluateJavaScript(script) { [weak self] _, _ in
+      Task { @MainActor in
+        guard let self else { return }
+        self.revealWebViewAfterReaderTransition(animated: false)
+        self.onReaderModeStateChange([
+          "active": false
+        ])
+      }
+    }
+  }
+
+  fileprivate func handleReaderReadyScriptMessage(_ body: Any) {
+    guard readerModeEnabled else {
+      revealWebViewAfterReaderTransition(animated: false)
+      return
+    }
+    readerReadyReportedForCurrentLoad = true
+    if let dict = body as? [String: Any], let active = dict["active"] as? Bool {
+      if active {
+        revealWebViewAfterReaderTransition(animated: true)
+        onReaderModeStateChange(["active": true])
+      } else {
+        // Wait for didFinish to retry once in case client-side JS populates the article body
+        if hasFinishedInitialLoad {
+          readerModeEnabled = false
+          appliedReaderModeEnabled = false
+          let reason = (dict["fallbackReason"] as? String) ?? "insufficient_content"
+          revealWebViewAfterReaderTransition(animated: true)
+          onReaderModeStateChange([
+            "active": false,
+            "fallbackReason": reason
+          ])
+        }
+      }
+    } else {
+      revealWebViewAfterReaderTransition(animated: true)
+    }
+  }
+
+  private static func buildEnableReaderModeScript(fontSize: Double, lineHeight: Double) -> String {
+    return #"""
+      (function() {
+        try {
+          var fontSizePx = __FONT_SIZE__;
+          var lineHeightVal = __LINE_HEIGHT__;
+          var root = document.documentElement;
+          root.style.setProperty('--musubi-reader-font-size', fontSizePx + 'px');
+          root.style.setProperty('--musubi-reader-line-height', String(lineHeightVal));
+
+          var existing = document.getElementById('musubi-reader-overlay');
+          if (existing) {
+            root.classList.add('musubi-reader-active');
+            return { active: true };
+          }
+
+          var PRIORITY_SELECTORS = [
+            'article',
+            '[role="main"]',
+            'main',
+            '.article-body', '.article_body', '.article-body-more',
+            '.entry-content', '.entry-body', '.post-content', '.post-body',
+            '.article-content', '.article__body', '.article-text',
+            '#article-body', '#entry-body', '#main-content', '#main'
+          ];
+
+          var NOISE_SELECTORS = [
+            'script', 'style', 'noscript', 'iframe', 'form', 'button', 'input', 'select', 'textarea',
+            'nav', 'aside', 'footer', 'header',
+            '[data-musubi-hidden="1"]',
+            '.adsbygoogle', 'ins.adsbygoogle',
+            '[class*="share"]', '[class*="sns"]', '[class*="social"]',
+            '[class*="related"]', '[class*="recommend"]', '[class*="ranking"]',
+            '[class*="sidebar"]', '[class*="breadcrumb"]', '[class*="pager"]',
+            '[class*="pagination"]', '[class*="comment"]', '[class*="ad-"]',
+            '[class*="ad_"]', '[class*="banner"]', '[class*="blogroll"]',
+            '[class*="antenna"]', '[id*="sidebar"]', '[id*="related"]',
+            '[id*="comment"]', '[id*="footer"]', '[id*="header"]'
+          ].join(',');
+
+          function cleanTextLen(el) {
+            if (!el) return 0;
+            return (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim().length;
+          }
+
+          function scoreElement(el) {
+            var textLen = cleanTextLen(el);
+            if (textLen < 80) return -1;
+            var linkTextLen = 0;
+            var links = el.querySelectorAll('a');
+            for (var i = 0; i < links.length; i++) {
+              linkTextLen += cleanTextLen(links[i]);
+            }
+            var linkDensity = linkTextLen / Math.max(1, textLen);
+            if (linkDensity > 0.65) return textLen * 0.1;
+            var pCount = el.querySelectorAll('p, dd, li, pre').length;
+            return textLen * (1 - linkDensity * 0.7) + pCount * 40;
+          }
+
+          var bestEl = null;
+          var bestScore = -1;
+
+          for (var s = 0; s < PRIORITY_SELECTORS.length; s++) {
+            var nodes = document.querySelectorAll(PRIORITY_SELECTORS[s]);
+            for (var n = 0; n < nodes.length; n++) {
+              var candidate = nodes[n];
+              if (candidate.id === 'musubi-reader-overlay') continue;
+              var sc = scoreElement(candidate);
+              if (sc > bestScore) {
+                bestScore = sc;
+                bestEl = candidate;
+              }
+            }
+          }
+
+          if (!bestEl || bestScore < 160) {
+            var blocks = document.querySelectorAll('div, section');
+            for (var b = 0; b < blocks.length; b++) {
+              var blk = blocks[b];
+              if (blk.id === 'musubi-reader-overlay') continue;
+              if (blk.querySelectorAll('div').length > 80) continue;
+              var bScore = scoreElement(blk);
+              if (bScore > bestScore) {
+                bestScore = bScore;
+                bestEl = blk;
+              }
+            }
+          }
+
+          if (!bestEl) {
+            return { active: false, fallbackReason: 'insufficient_content' };
+          }
+
+          var clone = bestEl.cloneNode(true);
+          var noisy = clone.querySelectorAll(NOISE_SELECTORS);
+          for (var k = 0; k < noisy.length; k++) {
+            if (noisy[k] && noisy[k].parentNode) {
+              noisy[k].parentNode.removeChild(noisy[k]);
+            }
+          }
+
+          // Strip inline layout/color styles and legacy color attributes that break readability (especially in dark mode)
+          var styledNodes = clone.querySelectorAll('[style], [color], [bgcolor]');
+          for (var st = 0; st < styledNodes.length; st++) {
+            var node = styledNodes[st];
+            node.removeAttribute('color');
+            node.removeAttribute('bgcolor');
+            if (node.tagName === 'IMG' || node.tagName === 'VIDEO') {
+              node.removeAttribute('style');
+            } else if (node.style) {
+              node.style.removeProperty('color');
+              node.style.removeProperty('background');
+              node.style.removeProperty('background-color');
+              node.style.removeProperty('border-color');
+              node.style.removeProperty('font-size');
+              node.style.removeProperty('line-height');
+              node.style.removeProperty('width');
+              node.style.removeProperty('max-width');
+              node.style.removeProperty('min-width');
+              node.style.removeProperty('margin-left');
+              node.style.removeProperty('margin-right');
+            }
+          }
+
+          // Promote lazy-loaded images
+          var imgs = clone.querySelectorAll('img');
+          for (var im = 0; im < imgs.length; im++) {
+            var img = imgs[im];
+            var lazySrc = img.getAttribute('data-src') || img.getAttribute('data-original') || img.getAttribute('data-lazy-src');
+            if (lazySrc && (!img.getAttribute('src') || img.getAttribute('src').indexOf('data:image') === 0)) {
+              img.setAttribute('src', lazySrc);
+            }
+            img.removeAttribute('width');
+            img.removeAttribute('height');
+          }
+
+          var extractedLen = (clone.textContent || '').replace(/\s+/g, ' ').trim().length;
+          if (extractedLen < 80) {
+            return { active: false, fallbackReason: 'insufficient_content' };
+          }
+
+          if (!document.getElementById('musubi-reader-style')) {
+            var style = document.createElement('style');
+            style.id = 'musubi-reader-style';
+            style.textContent = [
+              'html.musubi-reader-active, html.musubi-reader-active body { margin: 0 !important; padding: 0 !important; background: #FAF9F6 !important; color: #1C1917 !important; overflow-x: hidden !important; }',
+              'html.musubi-reader-active > body > *:not(#musubi-reader-overlay) { display: none !important; }',
+              '#musubi-reader-overlay { box-sizing: border-box; max-width: 720px; margin: 0 auto; padding: 20px 18px 64px; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; font-size: var(--musubi-reader-font-size, 17px); line-height: var(--musubi-reader-line-height, 1.75); color: #1C1917 !important; background: #FAF9F6 !important; word-break: break-word; overflow-wrap: anywhere; }',
+              '#musubi-reader-overlay *:not(img):not(video):not(svg):not(canvas) { color: #1C1917 !important; background-color: transparent !important; border-color: rgba(0,0,0,0.14) !important; text-shadow: none !important; }',
+              '#musubi-reader-overlay .musubi-reader-title { font-size: 1.38em; line-height: 1.35; font-weight: 700; margin: 0 0 18px; padding-bottom: 12px; border-bottom: 1px solid rgba(0,0,0,0.12) !important; }',
+              '#musubi-reader-overlay h1, #musubi-reader-overlay h2, #musubi-reader-overlay h3, #musubi-reader-overlay h4 { line-height: 1.4; margin: 1.4em 0 0.6em; font-weight: 700; }',
+              '#musubi-reader-overlay h2 { font-size: 1.22em; }',
+              '#musubi-reader-overlay h3 { font-size: 1.1em; }',
+              '#musubi-reader-overlay p, #musubi-reader-overlay dd, #musubi-reader-overlay li { font-size: 1em; line-height: inherit; margin: 0 0 1em; }',
+              '#musubi-reader-overlay img, #musubi-reader-overlay video, #musubi-reader-overlay figure { max-width: 100% !important; height: auto !important; border-radius: 8px; margin: 12px 0; display: block; }',
+              '#musubi-reader-overlay a, #musubi-reader-overlay a * { color: #2563EB !important; text-decoration: underline; text-underline-offset: 2px; }',
+              '#musubi-reader-overlay blockquote { margin: 1em 0; padding: 8px 14px; border-left: 3px solid #9CA3AF !important; background-color: rgba(0,0,0,0.04) !important; border-radius: 0 6px 6px 0; }',
+              '#musubi-reader-overlay pre { overflow-x: auto; padding: 12px; border-radius: 8px; background-color: rgba(0,0,0,0.06) !important; font-size: 0.86em; line-height: 1.5; }',
+              '#musubi-reader-overlay code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }',
+              '#musubi-reader-overlay table { width: 100%; border-collapse: collapse; overflow-x: auto; display: block; margin: 1em 0; }',
+              '#musubi-reader-overlay th, #musubi-reader-overlay td { border: 1px solid rgba(0,0,0,0.15) !important; padding: 6px 8px; font-size: 0.9em; }',
+              '@media (prefers-color-scheme: dark) {',
+              '  html.musubi-reader-active, html.musubi-reader-active body { background: #141416 !important; color: #E5E7EB !important; }',
+              '  #musubi-reader-overlay { color: #E5E7EB !important; background: #141416 !important; }',
+              '  #musubi-reader-overlay *:not(img):not(video):not(svg):not(canvas) { color: #E5E7EB !important; background-color: transparent !important; border-color: rgba(255,255,255,0.18) !important; }',
+              '  #musubi-reader-overlay .musubi-reader-title { border-bottom-color: rgba(255,255,255,0.14) !important; }',
+              '  #musubi-reader-overlay a, #musubi-reader-overlay a * { color: #60A5FA !important; }',
+              '  #musubi-reader-overlay blockquote { background-color: rgba(255,255,255,0.07) !important; border-left-color: #9CA3AF !important; }',
+              '  #musubi-reader-overlay pre { background-color: rgba(255,255,255,0.08) !important; }',
+              '  #musubi-reader-overlay th, #musubi-reader-overlay td { border-color: rgba(255,255,255,0.18) !important; }',
+              '}'
+            ].join('\n');
+            (document.head || document.documentElement).appendChild(style);
+          }
+
+          window.__musubiReaderSavedScrollY = window.scrollY || 0;
+
+          var overlay = document.createElement('div');
+          overlay.id = 'musubi-reader-overlay';
+
+          var pageH1 = document.querySelector('h1');
+          var titleText = (pageH1 && cleanTextLen(pageH1) > 0 && cleanTextLen(pageH1) < 200)
+            ? (pageH1.innerText || pageH1.textContent || '').trim()
+            : (document.title || '').trim();
+          var cloneHasTitle = clone.querySelector('h1') !== null;
+          if (titleText && !cloneHasTitle) {
+            var titleEl = document.createElement('h1');
+            titleEl.className = 'musubi-reader-title';
+            titleEl.textContent = titleText;
+            overlay.appendChild(titleEl);
+          }
+
+          overlay.appendChild(clone);
+          document.body.appendChild(overlay);
+          root.classList.add('musubi-reader-active');
+          window.scrollTo(0, 0);
+          return { active: true };
+        } catch (e) {
+          return { active: false, fallbackReason: 'error' };
+        }
+      })();
+    """#
+      .replacingOccurrences(of: "__FONT_SIZE__", with: String(format: "%.0f", fontSize))
+      .replacingOccurrences(of: "__LINE_HEIGHT__", with: String(format: "%.2f", lineHeight))
   }
 
   public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
@@ -1290,3 +1737,24 @@ private struct MusubiTranslationHostView: View {
   }
 }
 #endif
+
+private final class MusubiWeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+  weak var target: MusubiWebView?
+
+  init(target: MusubiWebView) {
+    self.target = target
+  }
+
+  func userContentController(
+    _ userContentController: WKUserContentController,
+    didReceive message: WKScriptMessage
+  ) {
+    guard message.name == "musubiReaderReady" else {
+      return
+    }
+    let body = message.body
+    Task { @MainActor [weak self] in
+      self?.target?.handleReaderReadyScriptMessage(body)
+    }
+  }
+}
