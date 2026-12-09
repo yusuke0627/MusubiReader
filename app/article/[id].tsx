@@ -20,9 +20,11 @@ import {
   type MusubiWebViewReaderModeEvent,
   type MusubiWebViewTranslationEvent,
 } from '../../modules/musubi-webview/src';
+import { useColorScheme } from '@/components/useColorScheme';
 import {
   READER_FONT_SIZE_OPTIONS,
   READER_LINE_HEIGHT_OPTIONS,
+  type WebViewDarkModePreference,
 } from '../../src/data/repositories/settings-repository';
 import type { Article } from '../../src/domain/types';
 import { useAppData } from '../../src/state/app-context';
@@ -46,6 +48,7 @@ export default function ArticleReaderScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const articleId = normalizeParamId(params.id);
+  const colorScheme = useColorScheme();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
 
@@ -57,11 +60,13 @@ export default function ArticleReaderScreen() {
     readerModeEnabled,
     autoScrollEnabled,
     autoScrollSpeedIndex,
+    webViewDarkMode,
     setReaderFontSize,
     setReaderLineHeight,
     setReaderModeEnabled,
     setAutoScrollEnabled,
     setAutoScrollSpeedIndex,
+    setWebViewDarkMode,
     getArticleById,
     getCacheEntry,
     recordArticleRead,
@@ -95,6 +100,26 @@ export default function ArticleReaderScreen() {
   const effectiveReaderModeEnabled =
     readerModeEnabled && !readerModeFallbackForArticle;
   const isAutoScrolling = autoScrollEnabled && !autoScrollPausedForArticle;
+  const effectiveDarkMode =
+    webViewDarkMode === 'on' ||
+    (webViewDarkMode === 'auto' && colorScheme === 'dark');
+
+  const handleCycleWebViewDarkMode = useCallback(() => {
+    const next: WebViewDarkModePreference =
+      webViewDarkMode === 'auto'
+        ? 'on'
+        : webViewDarkMode === 'on'
+          ? 'off'
+          : 'auto';
+    void setWebViewDarkMode(next);
+  }, [webViewDarkMode, setWebViewDarkMode]);
+
+  const darkModeButtonLabel =
+    webViewDarkMode === 'auto'
+      ? '🌙 自動'
+      : webViewDarkMode === 'on'
+        ? '🌙 ON'
+        : '☀ OFF';
 
   const currentSpeedPreset =
     AUTO_SCROLL_SPEED_PRESETS[autoScrollSpeedIndex] ??
@@ -528,6 +553,39 @@ export default function ArticleReaderScreen() {
           headerTransparent: false,
           headerStyle: { backgroundColor: colors.surface },
           headerTintColor: colors.text,
+          headerRight: () => (
+            <Pressable
+              testID="reader-dark-mode-toggle"
+              accessibilityRole="button"
+              accessibilityLabel={`夜間ダークモード切替（現在: ${darkModeButtonLabel}）`}
+              onPress={handleCycleWebViewDarkMode}
+              style={[
+                styles.headerDarkModeBtn,
+                {
+                  backgroundColor: effectiveDarkMode
+                    ? colors.accentSoft
+                    : colors.surfaceSecondary,
+                  borderColor: effectiveDarkMode
+                    ? colors.accent
+                    : colors.border,
+                },
+              ]}
+            >
+              <Text
+                numberOfLines={1}
+                style={[
+                  styles.headerDarkModeText,
+                  {
+                    color: effectiveDarkMode
+                      ? colors.accentText
+                      : colors.textSecondary,
+                  },
+                ]}
+              >
+                {darkModeButtonLabel}
+              </Text>
+            </Pressable>
+          ),
         }}
       />
 
@@ -840,6 +898,7 @@ export default function ArticleReaderScreen() {
           readerModeEnabled={effectiveReaderModeEnabled}
           readerFontSize={readerFontSize}
           readerLineHeight={readerLineHeight}
+          darkModeEnabled={effectiveDarkMode}
           onLoadStart={handleLoadStart}
           onLoadEnd={handleLoadEnd}
           onAutoScrollStateChange={handleAutoScrollStateChange}
@@ -1064,6 +1123,16 @@ const styles = StyleSheet.create({
     width: StyleSheet.hairlineWidth,
     height: 16,
     marginHorizontal: 4,
+  },
+  headerDarkModeBtn: {
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+  },
+  headerDarkModeText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
   autoScrollPill: {
     position: 'absolute',

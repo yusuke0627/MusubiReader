@@ -97,6 +97,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   var readerModeEnabled: Bool = false
   var readerFontSize: Double = 17.0
   var readerLineHeight: Double = 1.75
+  var darkModeEnabled: Bool = false
 
   let onLoadStart = EventDispatcher()
   let onLoadEnd = EventDispatcher()
@@ -112,6 +113,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   private var appliedReaderModeEnabled: Bool = false
   private var appliedReaderFontSize: Double = 17.0
   private var appliedReaderLineHeight: Double = 1.75
+  private var appliedDarkModeEnabled: Bool = false
   private var readerRevealFallbackWorkItem: DispatchWorkItem?
   private var readerReadyReportedForCurrentLoad = false
   private var translationGeneration: UInt64 = 0
@@ -289,11 +291,17 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     let readerTypographyChanged =
       readerFontSize != appliedReaderFontSize ||
       readerLineHeight != appliedReaderLineHeight
+    let darkModeChanged = darkModeEnabled != appliedDarkModeEnabled
 
     if !urlChanged && !adBlockChanged && !preferCacheChanged {
       if translationChanged {
         appliedBilingualTranslationEnabled = bilingualTranslationEnabled
         updateBilingualTranslationState()
+      }
+      if darkModeChanged {
+        appliedDarkModeEnabled = darkModeEnabled
+        updateWebViewDarkBackground()
+        applyDarkModeInPage()
       }
       if readerModeChanged {
         appliedReaderModeEnabled = readerModeEnabled
@@ -322,6 +330,8 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       appliedReaderModeEnabled = readerModeEnabled
       appliedReaderFontSize = readerFontSize
       appliedReaderLineHeight = readerLineHeight
+      appliedDarkModeEnabled = darkModeEnabled
+      updateWebViewDarkBackground()
       loadedUrl = normalizedUrl
       appliedPreferOfflineCache = preferOfflineCache
       allowedOfflineDirectory = nil
@@ -528,6 +538,27 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       )
       controller.addUserScript(script)
     }
+    if darkModeEnabled {
+      let darkStartScript = WKUserScript(
+        source: Self.buildDarkModeScript(enabled: true, checkExistingDarkSite: false),
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true
+      )
+      controller.addUserScript(darkStartScript)
+      let darkEndScript = WKUserScript(
+        source: Self.buildDarkModeScript(enabled: true, checkExistingDarkSite: true),
+        injectionTime: .atDocumentEnd,
+        forMainFrameOnly: true
+      )
+      controller.addUserScript(darkEndScript)
+    } else {
+      let lightScript = WKUserScript(
+        source: Self.buildDarkModeScript(enabled: false, checkExistingDarkSite: false),
+        injectionTime: .atDocumentStart,
+        forMainFrameOnly: true
+      )
+      controller.addUserScript(lightScript)
+    }
     if readerModeEnabled {
       let fontSize = min(max(readerFontSize, 12.0), 28.0)
       let lineHeight = min(max(readerLineHeight, 1.3), 2.4)
@@ -560,11 +591,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       return
     }
 
-    backgroundColor = UIColor { traitCollection in
-      traitCollection.userInterfaceStyle == .dark
-        ? UIColor(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x16 / 255.0, alpha: 1.0)
-        : UIColor(red: 0xFA / 255.0, green: 0xF9 / 255.0, blue: 0xF6 / 255.0, alpha: 1.0)
-    }
+    backgroundColor = darkModeEnabled
+      ? UIColor(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x16 / 255.0, alpha: 1.0)
+      : UIColor(red: 0xFA / 255.0, green: 0xF9 / 255.0, blue: 0xF6 / 255.0, alpha: 1.0)
     webView.alpha = 0.0
 
     let fallback = DispatchWorkItem { [weak self] in
@@ -893,6 +922,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         "durationMs": durationMs,
         "blockedCount": 0
       ])
+      self.applyDarkModeInPage()
       if self.readerModeEnabled {
         self.applyReaderModeInPage()
       }
@@ -918,6 +948,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
           "durationMs": durationMs,
           "blockedCount": count
         ])
+        self.applyDarkModeInPage()
         if self.readerModeEnabled {
           self.applyReaderModeInPage()
         }
@@ -1221,15 +1252,23 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
               '#musubi-reader-overlay code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.9em; }',
               '#musubi-reader-overlay table { width: 100%; border-collapse: collapse; overflow-x: auto; display: block; margin: 1em 0; }',
               '#musubi-reader-overlay th, #musubi-reader-overlay td { border: 1px solid rgba(0,0,0,0.15) !important; padding: 6px 8px; font-size: 0.9em; }',
+              'html.musubi-dark-mode.musubi-reader-active, html.musubi-dark-mode.musubi-reader-active body { background: #141416 !important; color: #E5E7EB !important; }',
+              'html.musubi-dark-mode #musubi-reader-overlay { color: #E5E7EB !important; background: #141416 !important; }',
+              'html.musubi-dark-mode #musubi-reader-overlay *:not(img):not(video):not(svg):not(canvas) { color: #E5E7EB !important; background-color: transparent !important; border-color: rgba(255,255,255,0.18) !important; }',
+              'html.musubi-dark-mode #musubi-reader-overlay .musubi-reader-title { border-bottom-color: rgba(255,255,255,0.14) !important; }',
+              'html.musubi-dark-mode #musubi-reader-overlay a, html.musubi-dark-mode #musubi-reader-overlay a * { color: #60A5FA !important; }',
+              'html.musubi-dark-mode #musubi-reader-overlay blockquote { background-color: rgba(255,255,255,0.07) !important; border-left-color: #9CA3AF !important; }',
+              'html.musubi-dark-mode #musubi-reader-overlay pre { background-color: rgba(255,255,255,0.08) !important; }',
+              'html.musubi-dark-mode #musubi-reader-overlay th, html.musubi-dark-mode #musubi-reader-overlay td { border-color: rgba(255,255,255,0.18) !important; }',
               '@media (prefers-color-scheme: dark) {',
-              '  html.musubi-reader-active, html.musubi-reader-active body { background: #141416 !important; color: #E5E7EB !important; }',
-              '  #musubi-reader-overlay { color: #E5E7EB !important; background: #141416 !important; }',
-              '  #musubi-reader-overlay *:not(img):not(video):not(svg):not(canvas) { color: #E5E7EB !important; background-color: transparent !important; border-color: rgba(255,255,255,0.18) !important; }',
-              '  #musubi-reader-overlay .musubi-reader-title { border-bottom-color: rgba(255,255,255,0.14) !important; }',
-              '  #musubi-reader-overlay a, #musubi-reader-overlay a * { color: #60A5FA !important; }',
-              '  #musubi-reader-overlay blockquote { background-color: rgba(255,255,255,0.07) !important; border-left-color: #9CA3AF !important; }',
-              '  #musubi-reader-overlay pre { background-color: rgba(255,255,255,0.08) !important; }',
-              '  #musubi-reader-overlay th, #musubi-reader-overlay td { border-color: rgba(255,255,255,0.18) !important; }',
+              '  html:not(.musubi-dark-mode-off).musubi-reader-active, html:not(.musubi-dark-mode-off).musubi-reader-active body { background: #141416 !important; color: #E5E7EB !important; }',
+              '  html:not(.musubi-dark-mode-off) #musubi-reader-overlay { color: #E5E7EB !important; background: #141416 !important; }',
+              '  html:not(.musubi-dark-mode-off) #musubi-reader-overlay *:not(img):not(video):not(svg):not(canvas) { color: #E5E7EB !important; background-color: transparent !important; border-color: rgba(255,255,255,0.18) !important; }',
+              '  html:not(.musubi-dark-mode-off) #musubi-reader-overlay .musubi-reader-title { border-bottom-color: rgba(255,255,255,0.14) !important; }',
+              '  html:not(.musubi-dark-mode-off) #musubi-reader-overlay a, html:not(.musubi-dark-mode-off) #musubi-reader-overlay a * { color: #60A5FA !important; }',
+              '  html:not(.musubi-dark-mode-off) #musubi-reader-overlay blockquote { background-color: rgba(255,255,255,0.07) !important; border-left-color: #9CA3AF !important; }',
+              '  html:not(.musubi-dark-mode-off) #musubi-reader-overlay pre { background-color: rgba(255,255,255,0.08) !important; }',
+              '  html:not(.musubi-dark-mode-off) #musubi-reader-overlay th, html:not(.musubi-dark-mode-off) #musubi-reader-overlay td { border-color: rgba(255,255,255,0.18) !important; }',
               '}'
             ].join('\n');
             (document.head || document.documentElement).appendChild(style);
@@ -1264,6 +1303,122 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     """#
       .replacingOccurrences(of: "__FONT_SIZE__", with: String(format: "%.0f", fontSize))
       .replacingOccurrences(of: "__LINE_HEIGHT__", with: String(format: "%.2f", lineHeight))
+  }
+
+  // MARK: - WebView Night Dark Mode
+
+  private func updateWebViewDarkBackground() {
+    if darkModeEnabled {
+      let darkBg = UIColor(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x16 / 255.0, alpha: 1.0)
+      backgroundColor = darkBg
+      webView.isOpaque = false
+      webView.backgroundColor = darkBg
+      webView.scrollView.backgroundColor = darkBg
+    } else {
+      backgroundColor = .systemBackground
+      webView.isOpaque = true
+      webView.backgroundColor = .systemBackground
+      webView.scrollView.backgroundColor = .systemBackground
+    }
+  }
+
+  private func applyDarkModeInPage() {
+    let script = Self.buildDarkModeScript(
+      enabled: darkModeEnabled,
+      checkExistingDarkSite: hasFinishedInitialLoad
+    )
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private static func buildDarkModeScript(enabled: Bool, checkExistingDarkSite: Bool) -> String {
+    let enabledLiteral = enabled ? "true" : "false"
+    let checkLiteral = checkExistingDarkSite ? "true" : "false"
+    return #"""
+      (function() {
+        try {
+          var enabled = __ENABLED__;
+          var checkExistingDark = __CHECK_DARK__;
+          var root = document.documentElement;
+          if (!root) return;
+
+          var STYLE_ID = 'musubi-dark-mode-style';
+          if (!document.getElementById(STYLE_ID)) {
+            var style = document.createElement('style');
+            style.id = STYLE_ID;
+            style.textContent = [
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark),',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) body {',
+              '  background-color: #141416 !important;',
+              '  color: #E5E7EB !important;',
+              '  color-scheme: dark !important;',
+              '}',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) body *:not(img):not(video):not(picture):not(canvas):not(svg):not(svg *):not(iframe):not(button):not(input):not(select):not(textarea) {',
+              '  background-color: transparent !important;',
+              '  color: #E5E7EB !important;',
+              '  border-color: rgba(255,255,255,0.16) !important;',
+              '  text-shadow: none !important;',
+              '}',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) a,',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) a * {',
+              '  color: #60A5FA !important;',
+              '}',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) pre,',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) code {',
+              '  background-color: #1F2024 !important;',
+              '  color: #E5E7EB !important;',
+              '}',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) blockquote {',
+              '  background-color: rgba(255,255,255,0.06) !important;',
+              '  border-left-color: #6B7280 !important;',
+              '}',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) header,',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) nav {',
+              '  background-color: #1C1C1E !important;',
+              '}',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) img,',
+              'html.musubi-dark-mode:not(.musubi-reader-active):not(.musubi-dark-mode-site-dark) video {',
+              '  filter: brightness(0.92);',
+              '}'
+            ].join('\n');
+            (document.head || root).appendChild(style);
+          }
+
+          if (!enabled) {
+            root.classList.remove('musubi-dark-mode');
+            root.classList.remove('musubi-dark-mode-site-dark');
+            root.classList.add('musubi-dark-mode-off');
+            return;
+          }
+
+          root.classList.remove('musubi-dark-mode-off');
+
+          if (checkExistingDark && document.body && !root.classList.contains('musubi-reader-active')) {
+            var wasActive = root.classList.contains('musubi-dark-mode');
+            if (wasActive) root.classList.remove('musubi-dark-mode');
+            var bg = window.getComputedStyle(document.body).backgroundColor || '';
+            var m = bg.match(/rgba?\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)(?:\s*,\s*([\d.]+))?\s*\)/);
+            if (m) {
+              var alpha = m[4] !== undefined ? parseFloat(m[4]) : 1;
+              if (alpha > 0.5) {
+                var r = parseInt(m[1], 10);
+                var g = parseInt(m[2], 10);
+                var b = parseInt(m[3], 10);
+                var luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+                if (luminance < 0.22) {
+                  root.classList.add('musubi-dark-mode-site-dark');
+                } else {
+                  root.classList.remove('musubi-dark-mode-site-dark');
+                }
+              }
+            }
+          }
+
+          root.classList.add('musubi-dark-mode');
+        } catch (e) {}
+      })();
+    """#
+      .replacingOccurrences(of: "__ENABLED__", with: enabledLiteral)
+      .replacingOccurrences(of: "__CHECK_DARK__", with: checkLiteral)
   }
 
   public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

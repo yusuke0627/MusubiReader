@@ -29,6 +29,7 @@ const READER_LINE_HEIGHT_KEY = 'reader_line_height';
 const READER_MODE_ENABLED_KEY = 'reader_mode_enabled';
 const AUTO_SCROLL_ENABLED_KEY = 'auto_scroll_enabled';
 const AUTO_SCROLL_SPEED_INDEX_KEY = 'auto_scroll_speed_index';
+const WEBVIEW_DARK_MODE_KEY = 'webview_dark_mode';
 export const DEFAULT_USER_PREFETCH_BATCH_SIZE = 20;
 export const PREFETCH_BATCH_SIZE_OPTIONS = [10, 20, 30, 50, 100] as const;
 const MIN_PREFETCH_BATCH_SIZE = 1;
@@ -56,6 +57,18 @@ const MAX_READER_LINE_HEIGHT = 2.4;
 export const DEFAULT_AUTO_SCROLL_SPEED_INDEX = 1;
 const MIN_AUTO_SCROLL_SPEED_INDEX = 0;
 const MAX_AUTO_SCROLL_SPEED_INDEX = 4;
+
+export type WebViewDarkModePreference = 'auto' | 'on' | 'off';
+export const DEFAULT_WEBVIEW_DARK_MODE: WebViewDarkModePreference = 'auto';
+
+export function normalizeWebViewDarkMode(
+  value: unknown
+): WebViewDarkModePreference {
+  if (value === 'auto' || value === 'on' || value === 'off') {
+    return value;
+  }
+  return DEFAULT_WEBVIEW_DARK_MODE;
+}
 
 export function clampPrefetchBatchSize(value: number): number {
   if (!Number.isFinite(value)) {
@@ -452,6 +465,30 @@ export class SettingsRepository {
       [AUTO_SCROLL_SPEED_INDEX_KEY, String(clamped), updatedAt]
     );
     return clamped;
+  }
+
+  async getWebViewDarkMode(): Promise<WebViewDarkModePreference> {
+    const row = await this.db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_preferences WHERE key = ?',
+      [WEBVIEW_DARK_MODE_KEY]
+    );
+    return normalizeWebViewDarkMode(row?.value);
+  }
+
+  async setWebViewDarkMode(
+    mode: WebViewDarkModePreference,
+    updatedAt: number = Date.now()
+  ): Promise<WebViewDarkModePreference> {
+    const normalized = normalizeWebViewDarkMode(mode);
+    await this.db.runAsync(
+      `INSERT INTO app_preferences (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+      [WEBVIEW_DARK_MODE_KEY, normalized, updatedAt]
+    );
+    return normalized;
   }
 
   // --- shared helpers ---

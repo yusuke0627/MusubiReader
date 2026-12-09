@@ -16,7 +16,9 @@ import {
   DEFAULT_READER_FONT_SIZE,
   DEFAULT_READER_LINE_HEIGHT,
   DEFAULT_USER_PREFETCH_BATCH_SIZE,
+  DEFAULT_WEBVIEW_DARK_MODE,
   SettingsRepository,
+  type WebViewDarkModePreference,
 } from '../data/repositories/settings-repository';
 import type { PrefetchCandidateOptions } from '../domain/purge-policy';
 import type {
@@ -122,6 +124,7 @@ export interface AppDataContextValue {
   readerModeEnabled: boolean;
   autoScrollEnabled: boolean;
   autoScrollSpeedIndex: number;
+  webViewDarkMode: WebViewDarkModePreference;
   dataVersion: number;
   sessionReadIds: ReadonlySet<string>;
   refreshSnapshot: () => Promise<void>;
@@ -140,6 +143,7 @@ export interface AppDataContextValue {
   setReaderModeEnabled: (enabled: boolean) => Promise<void>;
   setAutoScrollEnabled: (enabled: boolean) => Promise<void>;
   setAutoScrollSpeedIndex: (index: number) => Promise<void>;
+  setWebViewDarkMode: (mode: WebViewDarkModePreference) => Promise<void>;
   recordBlockedAds: (delta: number) => Promise<void>;
   clearPrefetchCache: () => Promise<void>;
   listArticlesByPackAndCategory: (
@@ -345,6 +349,8 @@ export function AppDataProvider({
   const [autoScrollSpeedIndex, setAutoScrollSpeedIndexState] = useState<number>(
     DEFAULT_AUTO_SCROLL_SPEED_INDEX
   );
+  const [webViewDarkMode, setWebViewDarkModeState] =
+    useState<WebViewDarkModePreference>(DEFAULT_WEBVIEW_DARK_MODE);
   const [dataVersion, setDataVersion] = useState(0);
   const [sessionReadIds, setSessionReadIds] = useState<ReadonlySet<string>>(
     () => new Set()
@@ -371,6 +377,7 @@ export function AppDataProvider({
       savedReaderModeEnabled,
       savedAutoScrollEnabled,
       savedAutoScrollSpeedIndex,
+      savedWebViewDarkMode,
     ] = await Promise.all([
       rt.catalogRepo.getResolvedFeeds(),
       rt.settingsRepo.listPackSettings(),
@@ -387,6 +394,7 @@ export function AppDataProvider({
       rt.settingsRepo.getReaderModeEnabled(),
       rt.settingsRepo.getAutoScrollEnabled(),
       rt.settingsRepo.getAutoScrollSpeedIndex(),
+      rt.settingsRepo.getWebViewDarkMode(),
     ]);
 
     if (!mountedRef.current) {
@@ -409,6 +417,7 @@ export function AppDataProvider({
     setReaderModeEnabledState(savedReaderModeEnabled);
     setAutoScrollEnabledState(savedAutoScrollEnabled);
     setAutoScrollSpeedIndexState(savedAutoScrollSpeedIndex);
+    setWebViewDarkModeState(savedWebViewDarkMode);
     setDataVersion((v) => v + 1);
     done(`feeds=${feeds.length} caches=${caches.length}`);
   }, []);
@@ -1145,6 +1154,20 @@ export function AppDataProvider({
     []
   );
 
+  const setWebViewDarkMode = useCallback(
+    async (mode: WebViewDarkModePreference): Promise<void> => {
+      const rt = runtimeRef.current;
+      if (!rt) {
+        return;
+      }
+      const saved = await rt.settingsRepo.setWebViewDarkMode(mode, rt.now());
+      if (mountedRef.current) {
+        setWebViewDarkModeState(saved);
+      }
+    },
+    []
+  );
+
   const recordBlockedAds = useCallback(async (delta: number): Promise<void> => {
     const rt = runtimeRef.current;
     if (!rt || !Number.isFinite(delta) || delta <= 0) {
@@ -1204,6 +1227,7 @@ export function AppDataProvider({
       readerModeEnabled,
       autoScrollEnabled,
       autoScrollSpeedIndex,
+      webViewDarkMode,
       dataVersion,
       sessionReadIds,
       refreshSnapshot,
@@ -1218,6 +1242,7 @@ export function AppDataProvider({
       setReaderModeEnabled,
       setAutoScrollEnabled,
       setAutoScrollSpeedIndex,
+      setWebViewDarkMode,
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,
@@ -1265,6 +1290,7 @@ export function AppDataProvider({
       readerModeEnabled,
       autoScrollEnabled,
       autoScrollSpeedIndex,
+      webViewDarkMode,
       dataVersion,
       sessionReadIds,
       refreshSnapshot,
@@ -1279,6 +1305,7 @@ export function AppDataProvider({
       setReaderModeEnabled,
       setAutoScrollEnabled,
       setAutoScrollSpeedIndex,
+      setWebViewDarkMode,
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,

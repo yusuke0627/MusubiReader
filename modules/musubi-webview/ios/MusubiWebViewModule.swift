@@ -62,6 +62,10 @@ public final class MusubiWebViewModule: Module {
         view.readerLineHeight = min(max(lineHeight, 1.3), 2.4)
       }
 
+      Prop("darkModeEnabled", false) { (view, enabled: Bool) in
+        view.darkModeEnabled = enabled
+      }
+
       OnViewDidUpdateProps { view in
         view.applyPendingUpdates()
       }
