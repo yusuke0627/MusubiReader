@@ -166,6 +166,7 @@ export default function ArticleReaderScreen() {
 
   const handleAdPickerSelect = useCallback(
     (event: NativeSyntheticEvent<MusubiWebViewAdPickerEvent>) => {
+      setAdPickerEnabled(true);
       setPickedAdTarget(event.nativeEvent);
     },
     []
@@ -993,26 +994,30 @@ export default function ArticleReaderScreen() {
                 numberOfLines={2}
                 style={[styles.adPickerSummaryText, { color: colors.text }]}
               >
-                {pickedAdTarget.domain
+                {pickedAdTarget.domain && pickedAdTarget.selector
                   ? `ドメイン: ${pickedAdTarget.domain} / セレクタ: ${pickedAdTarget.selector}`
-                  : `セレクタ: ${pickedAdTarget.selector}`}
+                  : pickedAdTarget.domain
+                    ? `ドメイン: ${pickedAdTarget.domain}`
+                    : `セレクタ: ${pickedAdTarget.selector}`}
               </Text>
               <View style={styles.adPickerActionsRow}>
-                <Pressable
-                  testID="reader-adpicker-expand"
-                  accessibilityRole="button"
-                  onPress={handleExpandAdPickerSelection}
-                  style={[
-                    styles.adPickerBtn,
-                    { backgroundColor: colors.surfaceSecondary },
-                  ]}
-                >
-                  <Text
-                    style={[styles.adPickerBtnText, { color: colors.text }]}
+                {pickedAdTarget.selector ? (
+                  <Pressable
+                    testID="reader-adpicker-expand"
+                    accessibilityRole="button"
+                    onPress={handleExpandAdPickerSelection}
+                    style={[
+                      styles.adPickerBtn,
+                      { backgroundColor: colors.surfaceSecondary },
+                    ]}
                   >
-                    ↑ 親要素
-                  </Text>
-                </Pressable>
+                    <Text
+                      style={[styles.adPickerBtnText, { color: colors.text }]}
+                    >
+                      ↑ 親要素
+                    </Text>
+                  </Pressable>
+                ) : null}
                 <Pressable
                   testID="reader-adpicker-confirm"
                   accessibilityRole="button"

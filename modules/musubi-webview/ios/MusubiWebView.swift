@@ -85,7 +85,7 @@ final class MusubiAdBlockRuleStore {
   }
 }
 
-public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
+public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
   var url: String = ""
   var offlineHtmlPath: String?
   var adBlockEnabled: Bool = true
@@ -121,6 +121,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   private var appliedAdPickerEnabled: Bool = false
   private var appliedAdPickerExpandTick: Int = 0
   private var appliedCustomHideSelectors: [String] = []
+  private var adPickerTapRecognizer: UITapGestureRecognizer?
   private var readerRevealFallbackWorkItem: DispatchWorkItem?
   private var readerReadyReportedForCurrentLoad = false
   private var translationGeneration: UInt64 = 0
@@ -159,6 +160,12 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       messageHandler,
       name: "musubiAdPicked"
     )
+    let pickerTap = UITapGestureRecognizer(target: self, action: #selector(handleAdPickerTap(_:)))
+    pickerTap.isEnabled = false
+    pickerTap.cancelsTouchesInView = true
+    pickerTap.delegate = self
+    createdWebView.addGestureRecognizer(pickerTap)
+    self.adPickerTapRecognizer = pickerTap
     addSubview(createdWebView)
 
     NotificationCenter.default.addObserver(
@@ -1514,6 +1521,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   }
 
   private func applyAdPickerStateInPage() {
+    adPickerTapRecognizer?.isEnabled = adPickerEnabled
     let enabledLiteral = adPickerEnabled ? "true" : "false"
     let script = #"""
       (function() {
@@ -1527,15 +1535,6 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
               prev.classList.remove('musubi-adpicker-highlight');
             }
             window.__musubiPickedEl = null;
-          }
-
-          if (!enabled) {
-            if (window.__musubiAdPickerHandler) {
-              document.removeEventListener('click', window.__musubiAdPickerHandler, true);
-              window.__musubiAdPickerHandler = null;
-            }
-            clearHighlight();
-            return;
           }
 
           if (!document.getElementById(STYLE_ID)) {
@@ -1585,7 +1584,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
             return tag;
           }
 
-          function extractThirdPartyDomain(el) {
+          function extractThirdPartyDomain(el, fallbackUrl) {
             var pageHost = (window.location && window.location.hostname || '').toLowerCase().replace(/^www\./, '');
             var candidates = [];
             function collectUrl(raw) {
@@ -1597,18 +1596,19 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
                 }
               } catch (e) {}
             }
-            if (el.getAttribute) {
+            if (fallbackUrl) collectUrl(fallbackUrl);
+            if (el && el.getAttribute) {
               collectUrl(el.getAttribute('src'));
               collectUrl(el.getAttribute('href'));
             }
-            var nested = el.querySelectorAll ? el.querySelectorAll('iframe[src], a[href], img[src]') : [];
+            var nested = el && el.querySelectorAll ? el.querySelectorAll('iframe[src], a[href], img[src]') : [];
             for (var i = 0; i < nested.length && candidates.length === 0; i++) {
               collectUrl(nested[i].getAttribute('src') || nested[i].getAttribute('href'));
             }
             return candidates[0] || '';
           }
 
-          window.__musubiSelectAdElement = function(el) {
+          window.__musubiSelectAdElement = function(el, fallbackUrl) {
             if (!el || el === document.body || el === document.documentElement) return;
             clearHighlight();
             window.__musubiPickedEl = el;
@@ -1616,7 +1616,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
               el.classList.add('musubi-adpicker-highlight');
             }
             var selector = buildSelector(el);
-            var domain = extractThirdPartyDomain(el);
+            var domain = extractThirdPartyDomain(el, fallbackUrl || '');
             var siteHost = (window.location && window.location.hostname || '').toLowerCase().replace(/^www\./, '');
             var previewText = (el.innerText || el.getAttribute('alt') || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
             try {
@@ -1632,21 +1632,103 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
             } catch (e) {}
           };
 
-          if (window.__musubiAdPickerHandler) {
-            document.removeEventListener('click', window.__musubiAdPickerHandler, true);
+          if (!enabled) {
+            clearHighlight();
           }
-          window.__musubiAdPickerHandler = function(ev) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            ev.stopImmediatePropagation();
-            window.__musubiSelectAdElement(ev.target);
-            return false;
-          };
-          document.addEventListener('click', window.__musubiAdPickerHandler, true);
         } catch (e) {}
       })();
     """#.replacingOccurrences(of: "__ENABLED__", with: enabledLiteral)
     webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  @objc private func handleAdPickerTap(_ recognizer: UITapGestureRecognizer) {
+    guard adPickerEnabled, recognizer.state == .ended else {
+      return
+    }
+    let pt = recognizer.location(in: webView)
+    pickAdElementAtPoint(pt)
+  }
+
+  private func pickAdElementAtPoint(_ point: CGPoint) {
+    let x = String(format: "%.1f", Double(point.x))
+    let y = String(format: "%.1f", Double(point.y))
+    let script = #"""
+      (function() {
+        try {
+          var list = document.elementsFromPoint(__X__, __Y__);
+          if (!list || list.length === 0) return;
+          var target = null;
+          for (var i = 0; i < list.length; i++) {
+            var el = list[i];
+            if (!el || el === document.body || el === document.documentElement) continue;
+            if (el.id === 'musubi-reader-overlay') continue;
+            target = el;
+            break;
+          }
+          if (target && typeof window.__musubiSelectAdElement === 'function') {
+            window.__musubiSelectAdElement(target, '');
+          }
+        } catch (e) {}
+      })();
+    """#
+      .replacingOccurrences(of: "__X__", with: x)
+      .replacingOccurrences(of: "__Y__", with: y)
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func pickAdElementByLinkUrl(_ linkUrl: String) {
+    // Ensure helper is installed before selecting from long-press context menu
+    applyAdPickerStateInPage()
+    let jsonData = (try? JSONSerialization.data(withJSONObject: [linkUrl], options: [])) ?? Data("[\"\"]".utf8)
+    let jsonLiteral = String(data: jsonData, encoding: .utf8) ?? "[\"\"]"
+    let script = #"""
+      (function() {
+        try {
+          var targetUrl = (__URL_JSON__)[0] || '';
+          var matched = null;
+          if (targetUrl) {
+            var links = document.querySelectorAll('a[href]');
+            for (var i = 0; i < links.length; i++) {
+              if (links[i].href === targetUrl || links[i].getAttribute('href') === targetUrl) {
+                matched = links[i];
+                break;
+              }
+            }
+          }
+          if (matched && typeof window.__musubiSelectAdElement === 'function') {
+            window.__musubiSelectAdElement(matched, targetUrl);
+            return;
+          }
+          // Fallback: report domain-only rule if DOM node was inside a cross-origin iframe
+          var pageHost = (window.location && window.location.hostname || '').toLowerCase().replace(/^www\./, '');
+          var domain = '';
+          try {
+            var h = new URL(targetUrl).hostname.toLowerCase().replace(/^www\./, '');
+            if (h && h !== pageHost) domain = h;
+          } catch (e) {}
+          if (domain && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.musubiAdPicked) {
+            window.webkit.messageHandlers.musubiAdPicked.postMessage({
+              selector: '',
+              domain: domain,
+              siteHost: pageHost,
+              tagName: 'a',
+              previewText: targetUrl.slice(0, 80)
+            });
+          }
+        } catch (e) {}
+      })();
+    """#.replacingOccurrences(of: "__URL_JSON__", with: jsonLiteral)
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  public func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    if gestureRecognizer === adPickerTapRecognizer {
+      return true
+    }
+    return false
   }
 
   private func expandAdPickerSelectionInPage() {
@@ -1669,7 +1751,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   }
 
   fileprivate func handleAdPickedScriptMessage(_ body: Any) {
-    guard adPickerEnabled, let dict = body as? [String: Any] else {
+    guard let dict = body as? [String: Any] else {
       return
     }
     let selector = (dict["selector"] as? String) ?? ""
@@ -1702,6 +1784,14 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     decidePolicyFor navigationAction: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
+    if adPickerEnabled && hasFinishedInitialLoad &&
+       (navigationAction.navigationType == .linkActivated ||
+        navigationAction.navigationType == .formSubmitted ||
+        navigationAction.targetFrame?.isMainFrame == true) {
+      decisionHandler(.cancel)
+      return
+    }
+
     guard let requestUrl = navigationAction.request.url,
           let scheme = requestUrl.scheme?.lowercased() else {
       decisionHandler(.cancel)
@@ -1738,6 +1828,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     for navigationAction: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
+    if adPickerEnabled {
+      return nil
+    }
     if navigationAction.targetFrame == nil, let targetUrl = navigationAction.request.url {
       let scheme = targetUrl.scheme?.lowercased()
       if scheme == "http" || scheme == "https" {
@@ -1745,6 +1838,30 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       }
     }
     return nil
+  }
+
+  public func webView(
+    _ webView: WKWebView,
+    contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+    completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
+  ) {
+    guard let linkUrl = elementInfo.linkURL?.absoluteString, !linkUrl.isEmpty else {
+      completionHandler(nil)
+      return
+    }
+    let config = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] suggestedActions in
+      let blockAction = UIAction(
+        title: "この広告をブロック",
+        image: UIImage(systemName: "shield.slash"),
+        attributes: .destructive
+      ) { [weak self] _ in
+        Task { @MainActor in
+          self?.pickAdElementByLinkUrl(linkUrl)
+        }
+      }
+      return UIMenu(title: "", children: [blockAction] + suggestedActions)
+    }
+    completionHandler(config)
   }
 
   // MARK: - iOS 18+ Bilingual Translation (Immersive Translate Style)
