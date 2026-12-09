@@ -533,6 +533,13 @@
   },
   {
     "trigger": {
+      "url-filter": "^https?://([^/]+\\.)?html-load\\.com/",
+      "load-type": ["third-party"]
+    },
+    "action": { "type": "block" }
+  },
+  {
+    "trigger": {
       "url-filter": "^https?://.*"
     },
     "action": {

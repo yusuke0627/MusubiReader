@@ -1329,7 +1329,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate, 
             style.id = 'musubi-reader-style';
             style.textContent = [
               'html.musubi-reader-active, html.musubi-reader-active body { margin: 0 !important; padding: 0 !important; background: #FAF9F6 !important; color: #1C1917 !important; overflow-x: hidden !important; }',
-              'html.musubi-reader-active > body > *:not(#musubi-reader-overlay) { display: none !important; }',
+              'html.musubi-reader-active > body > *:not(#musubi-reader-overlay):not(#musubi-adpicker-box) { display: none !important; }',
               '#musubi-reader-overlay { box-sizing: border-box; max-width: 720px; margin: 0 auto; padding: 20px 18px 64px; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; font-size: var(--musubi-reader-font-size, 17px); line-height: var(--musubi-reader-line-height, 1.75); color: #1C1917 !important; background: #FAF9F6 !important; word-break: break-word; overflow-wrap: anywhere; }',
               '#musubi-reader-overlay *:not(img):not(video):not(svg):not(canvas) { color: #1C1917 !important; background-color: transparent !important; border-color: rgba(0,0,0,0.14) !important; text-shadow: none !important; }',
               '#musubi-reader-overlay .musubi-reader-title { font-size: 1.38em; line-height: 1.35; font-weight: 700; margin: 0 0 18px; padding-bottom: 12px; border-bottom: 1px solid rgba(0,0,0,0.12) !important; }',
@@ -1701,6 +1701,8 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate, 
             if (/^musubi-/.test(token)) return false;
             if (/^[0-9]/.test(token)) return false;
             if (/[0-9a-f]{8,}/i.test(token)) return false;
+            // Reject disposable randomized IDs (e.g. fykfqavzc9ggc4r829fmggn9oz9h)
+            if (token.length >= 12 && !/[-_]/.test(token) && /[a-z]/i.test(token) && /[0-9]/.test(token)) return false;
             return /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(token);
           }
 
@@ -1904,12 +1906,25 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate, 
             window.__musubiSelectAdElement(matched, targetUrl);
             return;
           }
-          // Fallback: report domain-only rule if DOM node was inside a cross-origin iframe
+          // Fallback: report normalized root domain if DOM node was inside a cross-origin iframe
           var pageHost = (window.location && window.location.hostname || '').toLowerCase().replace(/^www\./, '');
           var domain = '';
           try {
             var h = new URL(targetUrl).hostname.toLowerCase().replace(/^www\./, '');
-            if (h && h !== pageHost) domain = h;
+            if (h && h !== pageHost) {
+              var parts = h.split('.');
+              if (parts.length > 2) {
+                var secondLast = parts[parts.length - 2];
+                var last = parts[parts.length - 1];
+                var isMultiTld = (last === 'jp' || last === 'uk' || last === 'au') &&
+                  (secondLast === 'co' || secondLast === 'ne' || secondLast === 'or' || secondLast === 'go' || secondLast === 'ac' || secondLast === 'com');
+                var rootLen = isMultiTld ? 3 : 2;
+                if (parts.length > rootLen && (/^[0-9a-z]{1,4}$/.test(parts[0]) || /^stg$|^cdn$|^ad[0-9]*$/i.test(parts[0]))) {
+                  h = parts.slice(parts.length - rootLen).join('.');
+                }
+              }
+              domain = h;
+            }
           } catch (e) {}
           if (domain && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.musubiAdPicked) {
             window.webkit.messageHandlers.musubiAdPicked.postMessage({
