@@ -4,6 +4,7 @@ import {
   Linking,
   Pressable,
   ScrollView,
+  Share,
   StyleSheet,
   Switch,
   Text,
@@ -12,6 +13,7 @@ import {
 } from 'react-native';
 import appConfig from '../../app.json';
 import { PREFETCH_BATCH_SIZE_OPTIONS } from '../../src/data/repositories/settings-repository';
+import { exportCustomAdBlockRulesJson } from '../../src/domain/adblock-rules';
 import { useAppData } from '../../src/state/app-context';
 import { useThemeColors } from '../../src/theme/tokens';
 
@@ -38,6 +40,7 @@ export default function SourcesScreen() {
     packSettings,
     feedOverrides,
     customFeeds,
+    customAdBlockRules,
     ngWords,
     cacheEntries,
     networkState,
@@ -49,6 +52,7 @@ export default function SourcesScreen() {
     setPackEnabled,
     addCustomFeed,
     deleteCustomFeed,
+    deleteCustomAdBlockRule,
     muteSite,
     unmuteSite,
     addNgWord,
@@ -572,6 +576,94 @@ export default function SourcesScreen() {
       </View>
 
       <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
+        学習済み広告ブロックルール（{customAdBlockRules.length}件）
+      </Text>
+      <View
+        testID="sources-custom-adblock-section"
+        style={[
+          styles.card,
+          { backgroundColor: colors.surface, borderColor: colors.border },
+        ]}
+      >
+        <Text style={[styles.rowSubtitle, { color: colors.textSecondary }]}>
+          記事画面の「🛡️」ボタンで選択した貫通広告を蓄積し、自動でブロックルールへ反映します。
+        </Text>
+        {customAdBlockRules.length === 0 ? (
+          <Text
+            style={[
+              styles.rowSubtitle,
+              { color: colors.textMuted, marginTop: 6 },
+            ]}
+          >
+            まだ学習済みルールはありません
+          </Text>
+        ) : (
+          <>
+            {customAdBlockRules.map((rule) => (
+              <View
+                key={rule.id}
+                testID={`custom-adblock-rule-${rule.id}`}
+                style={[
+                  styles.customAdBlockRow,
+                  { borderTopColor: colors.border },
+                ]}
+              >
+                <View style={styles.customAdBlockInfo}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.rowTitle, { color: colors.text }]}
+                  >
+                    {rule.ruleType === 'domain' ? '🌐 ' : '🎯 '}
+                    {rule.pattern}
+                  </Text>
+                  {rule.siteHost ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.rowSubtitle, { color: colors.textMuted }]}
+                    >
+                      対象: {rule.siteHost}
+                    </Text>
+                  ) : null}
+                </View>
+                <Pressable
+                  testID={`delete-custom-adblock-rule-${rule.id}`}
+                  accessibilityRole="button"
+                  onPress={() => void deleteCustomAdBlockRule(rule.id)}
+                  style={[
+                    styles.deleteRuleBtn,
+                    { backgroundColor: colors.dangerSoft },
+                  ]}
+                >
+                  <Text style={[styles.deleteRuleText, { color: colors.danger }]}>
+                    削除
+                  </Text>
+                </Pressable>
+              </View>
+            ))}
+            <Pressable
+              testID="sources-export-adblock-rules-button"
+              accessibilityRole="button"
+              onPress={() => {
+                const json = exportCustomAdBlockRulesJson(customAdBlockRules);
+                void Share.share({
+                  title: 'MusubiReader 学習済み広告ブロックルール',
+                  message: json,
+                }).catch(() => {});
+              }}
+              style={[
+                styles.primaryBtn,
+                { backgroundColor: colors.accentSoft, marginTop: 10 },
+              ]}
+            >
+              <Text style={[styles.clearBtnText, { color: colors.accentText }]}>
+                WKContentRuleList JSONを共有・出力
+              </Text>
+            </Pressable>
+          </>
+        )}
+      </View>
+
+      <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
         アプリ情報
       </Text>
       <View
@@ -756,5 +848,27 @@ const styles = StyleSheet.create({
   batchChipText: {
     fontSize: 13,
     fontWeight: '600',
+  },
+  customAdBlockRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingTop: 10,
+    marginTop: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+  },
+  customAdBlockInfo: {
+    flex: 1,
+    gap: 2,
+  },
+  deleteRuleBtn: {
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  deleteRuleText: {
+    fontSize: 12,
+    fontWeight: '700',
   },
 });

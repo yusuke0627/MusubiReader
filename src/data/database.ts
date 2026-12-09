@@ -157,6 +157,20 @@ CREATE TABLE IF NOT EXISTS bookmark_folders (
 );
 `;
 
+const MIGRATION_V3_SQL = `
+CREATE TABLE IF NOT EXISTS custom_adblock_rules (
+  id TEXT PRIMARY KEY,
+  rule_type TEXT NOT NULL,
+  pattern TEXT NOT NULL,
+  site_host TEXT NOT NULL DEFAULT '',
+  sample_url TEXT NOT NULL DEFAULT '',
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_custom_adblock_rules_created
+  ON custom_adblock_rules (created_at DESC);
+`;
+
 /**
  * Applies idempotent schema migrations and enables SQLite foreign keys.
  */
@@ -167,6 +181,7 @@ export async function runMigrations(db: SQLiteDatabaseLike): Promise<void> {
   await db.withTransactionAsync(async () => {
     await db.execAsync(MIGRATION_V1_SQL);
     await db.execAsync(MIGRATION_V2_SQL);
+    await db.execAsync(MIGRATION_V3_SQL);
     const cols = await db.getAllAsync<{ name: string }>(
       'PRAGMA table_info(articles)'
     );

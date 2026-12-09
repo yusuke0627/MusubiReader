@@ -5,6 +5,8 @@ import {
   type CompileAdBlockRulesResult,
   type ResolvedAdBlockRules,
 } from '../../modules/musubi-webview/src';
+import { mergeAdBlockRulesJson } from '../domain/adblock-rules';
+import type { CustomAdBlockRule } from '../domain/types';
 import { DEFAULT_FETCH_TIMEOUT_MS, fetchWithTimeout } from './fetch-utils';
 
 const ADBLOCK_RULES_CACHE_FILENAME = 'musubi-adblock-rules.json';
@@ -149,6 +151,7 @@ export interface FetchAdBlockRulesOptions {
   fetcher?: typeof fetch;
   cacheStore?: AdBlockRulesCacheStore;
   timeoutMs?: number;
+  customRules?: readonly CustomAdBlockRule[];
 }
 
 /**
@@ -200,5 +203,9 @@ export async function syncAndCompileAdBlockRules(
   options: FetchAdBlockRulesOptions = {}
 ): Promise<CompileAdBlockRulesResult> {
   const resolved = await fetchAndResolveAdBlockRules(options);
-  return compileAdBlockRules(resolved.json);
+  const mergedJson = mergeAdBlockRulesJson(
+    resolved.json,
+    options.customRules ?? []
+  );
+  return compileAdBlockRules(mergedJson);
 }

@@ -867,4 +867,42 @@ describe('SettingsRepository', () => {
       raw.close();
     }
   });
+
+  test('SettingsRepository persists, lists, and deletes custom ad-block rules', async () => {
+    const { adapter, raw } = createInMemorySQLiteAdapter();
+    try {
+      const db = await openDatabase(adapter);
+      const settingsRepo = new SettingsRepository(db);
+
+      expect(await settingsRepo.listCustomAdBlockRules()).toEqual([]);
+
+      await settingsRepo.upsertCustomAdBlockRule({
+        id: 'rule-dom-1',
+        ruleType: 'domain',
+        pattern: 'sneaky-ads.example',
+        siteHost: 'matome.example.jp',
+        sampleUrl: 'https://matome.example.jp/post/1',
+        createdAt: 1000,
+      });
+      await settingsRepo.upsertCustomAdBlockRule({
+        id: 'rule-sel-1',
+        ruleType: 'selector',
+        pattern: 'div.sticky-banner',
+        siteHost: 'matome.example.jp',
+        sampleUrl: 'https://matome.example.jp/post/1',
+        createdAt: 2000,
+      });
+
+      const listed = await settingsRepo.listCustomAdBlockRules();
+      expect(listed).toHaveLength(2);
+      expect(listed[0].id).toBe('rule-sel-1');
+      expect(listed[1].id).toBe('rule-dom-1');
+
+      await settingsRepo.deleteCustomAdBlockRule('rule-dom-1');
+      const afterDelete = await settingsRepo.listCustomAdBlockRules();
+      expect(afterDelete.map((r) => r.id)).toEqual(['rule-sel-1']);
+    } finally {
+      raw.close();
+    }
+  });
 });

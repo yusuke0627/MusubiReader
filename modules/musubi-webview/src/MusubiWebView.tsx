@@ -43,6 +43,14 @@ export interface MusubiWebViewReaderModeEvent {
   fallbackReason?: 'insufficient_content' | 'error';
 }
 
+export interface MusubiWebViewAdPickerEvent {
+  selector: string;
+  domain?: string;
+  siteHost: string;
+  tagName: string;
+  previewText: string;
+}
+
 export interface CompileAdBlockRulesResult {
   compiled: boolean;
   usedFallback: boolean;
@@ -68,6 +76,9 @@ export interface MusubiWebViewProps extends ViewProps {
   readerFontSize?: number;
   readerLineHeight?: number;
   darkModeEnabled?: boolean;
+  adPickerEnabled?: boolean;
+  adPickerExpandTick?: number;
+  customHideSelectors?: string[];
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
@@ -78,6 +89,9 @@ export interface MusubiWebViewProps extends ViewProps {
   ) => void;
   onReaderModeStateChange?: (
     event: NativeSyntheticEvent<MusubiWebViewReaderModeEvent>
+  ) => void;
+  onAdPickerSelect?: (
+    event: NativeSyntheticEvent<MusubiWebViewAdPickerEvent>
   ) => void;
 }
 
@@ -94,6 +108,9 @@ interface NativeMusubiWebViewProps extends ViewProps {
   readerFontSize: number;
   readerLineHeight: number;
   darkModeEnabled: boolean;
+  adPickerEnabled: boolean;
+  adPickerExpandTick: number;
+  customHideSelectors: string[];
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
@@ -104,6 +121,9 @@ interface NativeMusubiWebViewProps extends ViewProps {
   ) => void;
   onReaderModeStateChange?: (
     event: NativeSyntheticEvent<MusubiWebViewReaderModeEvent>
+  ) => void;
+  onAdPickerSelect?: (
+    event: NativeSyntheticEvent<MusubiWebViewAdPickerEvent>
   ) => void;
 }
 
@@ -165,11 +185,15 @@ export function MusubiWebView({
   readerFontSize = 17,
   readerLineHeight = 1.75,
   darkModeEnabled = false,
+  adPickerEnabled = false,
+  adPickerExpandTick = 0,
+  customHideSelectors = [],
   onLoadStart,
   onLoadEnd,
   onAutoScrollStateChange,
   onTranslationStateChange,
   onReaderModeStateChange,
+  onAdPickerSelect,
   style,
   ...viewProps
 }: MusubiWebViewProps): JSX.Element {
@@ -206,11 +230,15 @@ export function MusubiWebView({
         readerFontSize={readerFontSize}
         readerLineHeight={readerLineHeight}
         darkModeEnabled={darkModeEnabled}
+        adPickerEnabled={adPickerEnabled}
+        adPickerExpandTick={adPickerExpandTick}
+        customHideSelectors={customHideSelectors}
         onLoadStart={onLoadStart}
         onLoadEnd={onLoadEnd}
         onAutoScrollStateChange={onAutoScrollStateChange}
         onTranslationStateChange={onTranslationStateChange}
         onReaderModeStateChange={onReaderModeStateChange}
+        onAdPickerSelect={onAdPickerSelect}
       />
     );
   }

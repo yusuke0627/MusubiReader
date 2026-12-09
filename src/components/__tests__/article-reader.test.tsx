@@ -1023,4 +1023,103 @@ describe('ArticleReaderScreen', () => {
     });
     close();
   });
+
+  test('picks a breakthrough ad element, expands to parent, persists rules, and feeds back into WebView & WKContentRuleList', async () => {
+    const { articleRepo, runtime, close } = await setupHarness();
+    const settingsRepo = runtime.settingsRepo!;
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'art-adpicker',
+        url: 'https://matome.example.jp/archives/999',
+      }),
+    ]);
+
+    mockRouteParams = { id: 'art-adpicker' };
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(capturedWebViewProps?.adPickerEnabled).toBe(false);
+    expect(capturedWebViewProps?.customHideSelectors).toEqual([]);
+
+    // 1. Toggle ad-picker mode ON
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-adpicker-toggle'));
+    });
+    expect(capturedWebViewProps?.adPickerEnabled).toBe(true);
+    expect(findByTestId(root.container, 'reader-adpicker-panel')).toBeTruthy();
+
+    // 2. Native reports tapped breakthrough ad element
+    const onAdPickerSelect = capturedWebViewProps?.onAdPickerSelect as
+      | ((event: {
+          nativeEvent: {
+            selector: string;
+            domain?: string;
+            siteHost: string;
+            tagName: string;
+            previewText: string;
+          };
+        }) => void)
+      | undefined;
+
+    await act(async () => {
+      onAdPickerSelect?.({
+        nativeEvent: {
+          selector: 'div.sneaky-ad-box',
+          domain: 'sneaky-ad.net',
+          siteHost: 'matome.example.jp',
+          tagName: 'div',
+          previewText: 'PR広告',
+        },
+      });
+    });
+
+    // 3. Expand to parent increments adPickerExpandTick
+    const tickBefore = Number(capturedWebViewProps?.adPickerExpandTick ?? 0);
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-adpicker-expand'));
+    });
+    expect(capturedWebViewProps?.adPickerExpandTick).toBe(tickBefore + 1);
+
+    // 4. Confirm blocking -> persists both domain & selector, feeds back into customHideSelectors, and recompiles rules
+    mockCompileAdBlockRules.mockClear();
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-adpicker-confirm'));
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(capturedWebViewProps?.adPickerEnabled).toBe(false);
+    expect(capturedWebViewProps?.customHideSelectors).toEqual([
+      'div.sneaky-ad-box',
+    ]);
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-adpicker-notice'))
+    ).toContain('2件学習');
+
+    const storedRules = await settingsRepo.listCustomAdBlockRules();
+    expect(storedRules).toHaveLength(2);
+    expect(storedRules.map((r) => `${r.ruleType}:${r.pattern}`).sort()).toEqual([
+      'domain:sneaky-ad.net',
+      'selector:div.sneaky-ad-box',
+    ]);
+    expect(mockCompileAdBlockRules).toHaveBeenCalled();
+    const lastCompiledJson = String(
+      mockCompileAdBlockRules.mock.calls.at(-1)?.[0] ?? ''
+    );
+    expect(lastCompiledJson).toContain('sneaky-ad\\\\.net');
+    expect(lastCompiledJson).toContain('div.sneaky-ad-box');
+
+    await act(async () => {
+      root.unmount();
+    });
+    close();
+  });
 });

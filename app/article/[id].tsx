@@ -1,5 +1,5 @@
 import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Linking,
@@ -15,11 +15,13 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import {
   isHttpUrl,
   MusubiWebView,
+  type MusubiWebViewAdPickerEvent,
   type MusubiWebViewAutoScrollEvent,
   type MusubiWebViewLoadEndEvent,
   type MusubiWebViewReaderModeEvent,
   type MusubiWebViewTranslationEvent,
 } from '../../modules/musubi-webview/src';
+import { getCustomHideSelectorsForUrl } from '../../src/domain/adblock-rules';
 import { useColorScheme } from '@/components/useColorScheme';
 import {
   READER_FONT_SIZE_OPTIONS,
@@ -61,12 +63,14 @@ export default function ArticleReaderScreen() {
     autoScrollEnabled,
     autoScrollSpeedIndex,
     webViewDarkMode,
+    customAdBlockRules,
     setReaderFontSize,
     setReaderLineHeight,
     setReaderModeEnabled,
     setAutoScrollEnabled,
     setAutoScrollSpeedIndex,
     setWebViewDarkMode,
+    addCustomAdBlockRule,
     getArticleById,
     getCacheEntry,
     recordArticleRead,
@@ -96,6 +100,19 @@ export default function ArticleReaderScreen() {
   const [readerModeFallbackForArticle, setReaderModeFallbackForArticle] =
     useState(false);
   const [readerModeNotice, setReaderModeNotice] = useState<string | null>(null);
+  const [adPickerEnabled, setAdPickerEnabled] = useState(false);
+  const [adPickerExpandTick, setAdPickerExpandTick] = useState(0);
+  const [pickedAdTarget, setPickedAdTarget] =
+    useState<MusubiWebViewAdPickerEvent | null>(null);
+  const [adPickerNotice, setAdPickerNotice] = useState<string | null>(null);
+
+  const customHideSelectors = useMemo(
+    () =>
+      article
+        ? getCustomHideSelectorsForUrl(article.url, customAdBlockRules)
+        : [],
+    [article, customAdBlockRules]
+  );
 
   const effectiveReaderModeEnabled =
     readerModeEnabled && !readerModeFallbackForArticle;
@@ -129,9 +146,66 @@ export default function ArticleReaderScreen() {
     setAutoScrollPausedForArticle(false);
     setReaderModeFallbackForArticle(false);
     setReaderModeNotice(null);
+    setAdPickerEnabled(false);
+    setPickedAdTarget(null);
+    setAdPickerNotice(null);
     setBilingualEnabled(false);
     setTranslationState({ status: 'idle', translatedCount: 0, totalCount: 0 });
   }, [articleId]);
+
+  const handleToggleAdPicker = useCallback(() => {
+    setAdPickerNotice(null);
+    setAdPickerEnabled((prev) => {
+      const next = !prev;
+      if (!next) {
+        setPickedAdTarget(null);
+      }
+      return next;
+    });
+  }, []);
+
+  const handleAdPickerSelect = useCallback(
+    (event: NativeSyntheticEvent<MusubiWebViewAdPickerEvent>) => {
+      setPickedAdTarget(event.nativeEvent);
+    },
+    []
+  );
+
+  const handleExpandAdPickerSelection = useCallback(() => {
+    setAdPickerExpandTick((prev) => prev + 1);
+  }, []);
+
+  const handleConfirmBlockPickedAd = useCallback(async () => {
+    if (!pickedAdTarget || !article) {
+      return;
+    }
+    let addedCount = 0;
+    if (pickedAdTarget.domain) {
+      const added = await addCustomAdBlockRule({
+        ruleType: 'domain',
+        pattern: pickedAdTarget.domain,
+        siteHost: pickedAdTarget.siteHost,
+        sampleUrl: article.url,
+      });
+      if (added) addedCount += 1;
+    }
+    if (pickedAdTarget.selector) {
+      const added = await addCustomAdBlockRule({
+        ruleType: 'selector',
+        pattern: pickedAdTarget.selector,
+        siteHost: pickedAdTarget.siteHost,
+        sampleUrl: article.url,
+      });
+      if (added) addedCount += 1;
+    }
+    setAdPickerEnabled(false);
+    setPickedAdTarget(null);
+    setAdPickerNotice(
+      addedCount > 0
+        ? `🛡️ ブロックルールに ${addedCount}件学習しました`
+        : '🛡️ すでに学習済みのルールです'
+    );
+  }, [pickedAdTarget, article, addCustomAdBlockRule]);
 
   const handleToggleReaderMode = useCallback(() => {
     setReaderModeNotice(null);
@@ -879,6 +953,133 @@ export default function ArticleReaderScreen() {
         </View>
       ) : null}
 
+      {adPickerNotice ? (
+        <View
+          testID="reader-adpicker-notice"
+          style={[
+            styles.statusBanner,
+            {
+              backgroundColor: colors.badgeSuccessBg,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={1}
+            style={[
+              styles.statusBannerText,
+              { color: colors.badgeSuccessText },
+            ]}
+          >
+            {adPickerNotice}
+          </Text>
+        </View>
+      ) : null}
+
+      {adPickerEnabled ? (
+        <View
+          testID="reader-adpicker-panel"
+          style={[
+            styles.adPickerPanel,
+            {
+              backgroundColor: colors.surface,
+              borderBottomColor: colors.danger,
+            },
+          ]}
+        >
+          {pickedAdTarget ? (
+            <>
+              <Text
+                numberOfLines={2}
+                style={[styles.adPickerSummaryText, { color: colors.text }]}
+              >
+                {pickedAdTarget.domain
+                  ? `ドメイン: ${pickedAdTarget.domain} / セレクタ: ${pickedAdTarget.selector}`
+                  : `セレクタ: ${pickedAdTarget.selector}`}
+              </Text>
+              <View style={styles.adPickerActionsRow}>
+                <Pressable
+                  testID="reader-adpicker-expand"
+                  accessibilityRole="button"
+                  onPress={handleExpandAdPickerSelection}
+                  style={[
+                    styles.adPickerBtn,
+                    { backgroundColor: colors.surfaceSecondary },
+                  ]}
+                >
+                  <Text
+                    style={[styles.adPickerBtnText, { color: colors.text }]}
+                  >
+                    ↑ 親要素
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="reader-adpicker-confirm"
+                  accessibilityRole="button"
+                  onPress={() => void handleConfirmBlockPickedAd()}
+                  style={[
+                    styles.adPickerBtn,
+                    { backgroundColor: colors.danger },
+                  ]}
+                >
+                  <Text style={[styles.adPickerBtnText, { color: '#FFFFFF' }]}>
+                    ブロックする
+                  </Text>
+                </Pressable>
+                <Pressable
+                  testID="reader-adpicker-cancel"
+                  accessibilityRole="button"
+                  onPress={handleToggleAdPicker}
+                  style={[
+                    styles.adPickerBtn,
+                    { backgroundColor: colors.surfaceSecondary },
+                  ]}
+                >
+                  <Text
+                    style={[
+                      styles.adPickerBtnText,
+                      { color: colors.textSecondary },
+                    ]}
+                  >
+                    キャンセル
+                  </Text>
+                </Pressable>
+              </View>
+            </>
+          ) : (
+            <View style={styles.adPickerPromptRow}>
+              <Text
+                style={[
+                  styles.adPickerSummaryText,
+                  styles.statusBannerTextFlex,
+                  { color: colors.text },
+                ]}
+              >
+                🛡️ 消したい貫通広告をタップして選択してください
+              </Text>
+              <Pressable
+                testID="reader-adpicker-cancel"
+                accessibilityRole="button"
+                onPress={handleToggleAdPicker}
+                style={[
+                  styles.adPickerBtn,
+                  { backgroundColor: colors.surfaceSecondary },
+                ]}
+              >
+                <Text
+                  style={[
+                    styles.adPickerBtnText,
+                    { color: colors.textSecondary },
+                  ]}
+                >
+                  終了
+                </Text>
+              </Pressable>
+            </View>
+          )}
+        </View>
+      ) : null}
+
       <View style={styles.webViewWrapper}>
         <MusubiWebView
           style={styles.webView}
@@ -893,11 +1094,15 @@ export default function ArticleReaderScreen() {
           readerFontSize={readerFontSize}
           readerLineHeight={readerLineHeight}
           darkModeEnabled={effectiveDarkMode}
+          adPickerEnabled={adPickerEnabled}
+          adPickerExpandTick={adPickerExpandTick}
+          customHideSelectors={customHideSelectors}
           onLoadStart={handleLoadStart}
           onLoadEnd={handleLoadEnd}
           onAutoScrollStateChange={handleAutoScrollStateChange}
           onTranslationStateChange={handleTranslationStateChange}
           onReaderModeStateChange={handleReaderModeStateChange}
+          onAdPickerSelect={handleAdPickerSelect}
         />
 
         <View style={styles.leftFloatingPills}>
@@ -969,6 +1174,36 @@ export default function ArticleReaderScreen() {
                     : '翻訳中…'
                   : '🌐 対訳中'
                 : '🌐 対訳'}
+            </Text>
+          </Pressable>
+
+          <Pressable
+            testID="reader-adpicker-toggle"
+            accessibilityRole="button"
+            accessibilityState={{ selected: adPickerEnabled }}
+            accessibilityLabel={
+              adPickerEnabled ? '広告選択を終了' : '貫通広告を選択してブロック'
+            }
+            onPress={handleToggleAdPicker}
+            style={[
+              styles.floatingPill,
+              styles.compactIconPill,
+              {
+                backgroundColor: adPickerEnabled
+                  ? colors.danger
+                  : colors.surface,
+                borderColor: adPickerEnabled ? colors.danger : colors.border,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[
+                styles.autoScrollToggleText,
+                { color: adPickerEnabled ? '#FFFFFF' : colors.text },
+              ]}
+            >
+              🛡️
             </Text>
           </Pressable>
         </View>
@@ -1129,6 +1364,40 @@ const styles = StyleSheet.create({
   },
   headerDarkModeText: {
     fontSize: 13,
+    fontWeight: '700',
+  },
+  compactIconPill: {
+    paddingHorizontal: 10,
+  },
+  adPickerPanel: {
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+    borderBottomWidth: 2,
+    gap: 8,
+  },
+  adPickerPromptRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
+  adPickerSummaryText: {
+    fontSize: 12,
+    fontWeight: '600',
+    lineHeight: 17,
+  },
+  adPickerActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  adPickerBtn: {
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  adPickerBtnText: {
+    fontSize: 12,
     fontWeight: '700',
   },
   autoScrollPill: {
