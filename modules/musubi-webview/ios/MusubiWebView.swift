@@ -112,6 +112,8 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   private var appliedReaderModeEnabled: Bool = false
   private var appliedReaderFontSize: Double = 17.0
   private var appliedReaderLineHeight: Double = 1.75
+  private var readerRevealFallbackWorkItem: DispatchWorkItem?
+  private var readerReadyReportedForCurrentLoad = false
   private var translationGeneration: UInt64 = 0
   private var translationHostController: UIViewController?
   private var translationBridgeBox: AnyObject?
@@ -139,6 +141,10 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
 
     createdWebView.navigationDelegate = self
     createdWebView.uiDelegate = self
+    createdWebView.configuration.userContentController.add(
+      MusubiWeakScriptMessageHandler(target: self),
+      name: "musubiReaderReady"
+    )
     addSubview(createdWebView)
 
     NotificationCenter.default.addObserver(
@@ -151,6 +157,12 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
 
   deinit {
     NotificationCenter.default.removeObserver(self)
+    readerRevealFallbackWorkItem?.cancel()
+    readerRevealFallbackWorkItem = nil
+    let controller = webView.configuration.userContentController
+    Task { @MainActor in
+      controller.removeScriptMessageHandler(forName: "musubiReaderReady")
+    }
     displayLink?.invalidate()
     displayLink = nil
     if didDisableIdleTimer {
@@ -287,6 +299,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         appliedReaderModeEnabled = readerModeEnabled
         appliedReaderFontSize = readerFontSize
         appliedReaderLineHeight = readerLineHeight
+        if !readerModeEnabled {
+          revealWebViewAfterReaderTransition(animated: false)
+        }
         updateReaderModeState()
       } else if readerTypographyChanged {
         appliedReaderFontSize = readerFontSize
@@ -513,6 +528,65 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       )
       controller.addUserScript(script)
     }
+    if readerModeEnabled {
+      let fontSize = min(max(readerFontSize, 12.0), 28.0)
+      let lineHeight = min(max(readerLineHeight, 1.3), 2.4)
+      let readerSource = """
+        (function() {
+          var res = \(Self.buildEnableReaderModeScript(fontSize: fontSize, lineHeight: lineHeight));
+          try {
+            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.musubiReaderReady) {
+              window.webkit.messageHandlers.musubiReaderReady.postMessage(res || { active: false, fallbackReason: 'error' });
+            }
+          } catch (e) {}
+        })();
+      """
+      let readerScript = WKUserScript(
+        source: readerSource,
+        injectionTime: .atDocumentEnd,
+        forMainFrameOnly: true
+      )
+      controller.addUserScript(readerScript)
+    }
+  }
+
+  private func hideWebViewForReaderTransitionIfNeeded() {
+    readerRevealFallbackWorkItem?.cancel()
+    readerRevealFallbackWorkItem = nil
+    readerReadyReportedForCurrentLoad = false
+
+    guard readerModeEnabled else {
+      revealWebViewAfterReaderTransition(animated: false)
+      return
+    }
+
+    backgroundColor = UIColor { traitCollection in
+      traitCollection.userInterfaceStyle == .dark
+        ? UIColor(red: 0x14 / 255.0, green: 0x14 / 255.0, blue: 0x16 / 255.0, alpha: 1.0)
+        : UIColor(red: 0xFA / 255.0, green: 0xF9 / 255.0, blue: 0xF6 / 255.0, alpha: 1.0)
+    }
+    webView.alpha = 0.0
+
+    let fallback = DispatchWorkItem { [weak self] in
+      self?.revealWebViewAfterReaderTransition(animated: true)
+    }
+    readerRevealFallbackWorkItem = fallback
+    DispatchQueue.main.asyncAfter(deadline: .now() + 2.5, execute: fallback)
+  }
+
+  private func revealWebViewAfterReaderTransition(animated: Bool) {
+    readerRevealFallbackWorkItem?.cancel()
+    readerRevealFallbackWorkItem = nil
+    guard webView.alpha < 0.99 else {
+      return
+    }
+    if animated {
+      UIView.animate(withDuration: 0.12) {
+        self.webView.alpha = 1.0
+      }
+    } else {
+      webView.alpha = 1.0
+    }
   }
 
   private func loadCurrentTarget(_ targetUrlString: String) {
@@ -540,6 +614,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     }
 
     loadStartedAt = CACurrentMediaTime()
+    hideWebViewForReaderTransitionIfNeeded()
     var request = URLRequest(url: targetUrl)
     request.timeoutInterval = 15
     if ignoreHttpCache {
@@ -699,6 +774,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     hasAttemptedOfflineFallback = true
     isShowingOfflineFallback = true
     loadStartedAt = CACurrentMediaTime()
+    hideWebViewForReaderTransitionIfNeeded()
     if !isLoadInProgress {
       isLoadInProgress = true
       onLoadStart(["url": baseUrlString])
@@ -741,6 +817,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     let durationMs = elapsedDurationMs()
     loadStartedAt = nil
     isLoadInProgress = false
+    revealWebViewAfterReaderTransition(animated: false)
     onLoadEnd([
       "url": currentUrl,
       "success": false,
@@ -891,6 +968,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         if error != nil {
           self.readerModeEnabled = false
           self.appliedReaderModeEnabled = false
+          self.revealWebViewAfterReaderTransition(animated: true)
           self.onReaderModeStateChange([
             "active": false,
             "fallbackReason": "error"
@@ -901,6 +979,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
               let active = dict["active"] as? Bool else {
           self.readerModeEnabled = false
           self.appliedReaderModeEnabled = false
+          self.revealWebViewAfterReaderTransition(animated: true)
           self.onReaderModeStateChange([
             "active": false,
             "fallbackReason": "error"
@@ -911,12 +990,14 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
           self.readerModeEnabled = false
           self.appliedReaderModeEnabled = false
           let reason = (dict["fallbackReason"] as? String) ?? "insufficient_content"
+          self.revealWebViewAfterReaderTransition(animated: true)
           self.onReaderModeStateChange([
             "active": false,
             "fallbackReason": reason
           ])
           return
         }
+        self.revealWebViewAfterReaderTransition(animated: true)
         self.onReaderModeStateChange([
           "active": true
         ])
@@ -943,10 +1024,39 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     webView.evaluateJavaScript(script) { [weak self] _, _ in
       Task { @MainActor in
         guard let self else { return }
+        self.revealWebViewAfterReaderTransition(animated: false)
         self.onReaderModeStateChange([
           "active": false
         ])
       }
+    }
+  }
+
+  fileprivate func handleReaderReadyScriptMessage(_ body: Any) {
+    guard readerModeEnabled else {
+      revealWebViewAfterReaderTransition(animated: false)
+      return
+    }
+    readerReadyReportedForCurrentLoad = true
+    if let dict = body as? [String: Any], let active = dict["active"] as? Bool {
+      if active {
+        revealWebViewAfterReaderTransition(animated: true)
+        onReaderModeStateChange(["active": true])
+      } else {
+        // Wait for didFinish to retry once in case client-side JS populates the article body
+        if hasFinishedInitialLoad {
+          readerModeEnabled = false
+          appliedReaderModeEnabled = false
+          let reason = (dict["fallbackReason"] as? String) ?? "insufficient_content"
+          revealWebViewAfterReaderTransition(animated: true)
+          onReaderModeStateChange([
+            "active": false,
+            "fallbackReason": reason
+          ])
+        }
+      }
+    } else {
+      revealWebViewAfterReaderTransition(animated: true)
     }
   }
 
@@ -1627,3 +1737,24 @@ private struct MusubiTranslationHostView: View {
   }
 }
 #endif
+
+private final class MusubiWeakScriptMessageHandler: NSObject, WKScriptMessageHandler {
+  weak var target: MusubiWebView?
+
+  init(target: MusubiWebView) {
+    self.target = target
+  }
+
+  func userContentController(
+    _ userContentController: WKUserContentController,
+    didReceive message: WKScriptMessage
+  ) {
+    guard message.name == "musubiReaderReady" else {
+      return
+    }
+    let body = message.body
+    Task { @MainActor [weak self] in
+      self?.target?.handleReaderReadyScriptMessage(body)
+    }
+  }
+}
