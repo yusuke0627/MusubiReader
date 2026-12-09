@@ -67,6 +67,7 @@ export interface MusubiWebViewProps extends ViewProps {
   readerModeEnabled?: boolean;
   readerFontSize?: number;
   readerLineHeight?: number;
+  darkModeEnabled?: boolean;
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
@@ -92,6 +93,7 @@ interface NativeMusubiWebViewProps extends ViewProps {
   readerModeEnabled: boolean;
   readerFontSize: number;
   readerLineHeight: number;
+  darkModeEnabled: boolean;
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
@@ -162,6 +164,7 @@ export function MusubiWebView({
   readerModeEnabled = false,
   readerFontSize = 17,
   readerLineHeight = 1.75,
+  darkModeEnabled = false,
   onLoadStart,
   onLoadEnd,
   onAutoScrollStateChange,
@@ -202,6 +205,7 @@ export function MusubiWebView({
         readerModeEnabled={readerModeEnabled}
         readerFontSize={readerFontSize}
         readerLineHeight={readerLineHeight}
+        darkModeEnabled={darkModeEnabled}
         onLoadStart={onLoadStart}
         onLoadEnd={onLoadEnd}
         onAutoScrollStateChange={onAutoScrollStateChange}

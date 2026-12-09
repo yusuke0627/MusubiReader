@@ -850,6 +850,19 @@ describe('SettingsRepository', () => {
       expect(await settingsRepo.getAutoScrollSpeedIndex()).toBe(3);
       expect(await settingsRepo.setAutoScrollSpeedIndex(-5, 11000)).toBe(0);
       expect(await settingsRepo.setAutoScrollSpeedIndex(99, 12000)).toBe(4);
+
+      expect(await settingsRepo.getWebViewDarkMode()).toBe('auto');
+      expect(await settingsRepo.setWebViewDarkMode('on', 13000)).toBe('on');
+      expect(await settingsRepo.getWebViewDarkMode()).toBe('on');
+      expect(await settingsRepo.setWebViewDarkMode('off', 14000)).toBe('off');
+      expect(await settingsRepo.getWebViewDarkMode()).toBe('off');
+      expect(
+        await settingsRepo.setWebViewDarkMode(
+          'invalid' as unknown as 'auto',
+          15000
+        )
+      ).toBe('auto');
+      expect(await settingsRepo.getWebViewDarkMode()).toBe('auto');
     } finally {
       raw.close();
     }

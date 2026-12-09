@@ -23,7 +23,13 @@ jest.mock('expo-router', () => ({
   useLocalSearchParams: () => mockRouteParams,
   Stack: Object.assign(
     ({ children }: { children?: React.ReactNode }) => children ?? null,
-    { Screen: () => null }
+    {
+      Screen: ({
+        options,
+      }: {
+        options?: { headerRight?: () => React.ReactNode };
+      }) => options?.headerRight?.() ?? null,
+    }
   ),
 }));
 
@@ -919,6 +925,98 @@ describe('ArticleReaderScreen', () => {
     expect(capturedWebViewProps?.readerModeEnabled).toBe(true);
     expect(capturedWebViewProps?.autoScrollEnabled).toBe(true);
     expect(capturedWebViewProps?.autoScrollSpeed).toBe(62);
+
+    await act(async () => {
+      root2.unmount();
+    });
+    close();
+  });
+
+  test('cycles WebView night dark mode (auto -> on -> off -> auto) and persists across articles', async () => {
+    const { articleRepo, runtime, close } = await setupHarness();
+    const settingsRepo = runtime.settingsRepo!;
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'art-dark-1',
+        url: 'https://example.com/dark-1',
+      }),
+      makeSampleArticle({
+        id: 'art-dark-2',
+        url: 'https://example.com/dark-2',
+      }),
+    ]);
+
+    mockRouteParams = { id: 'art-dark-1' };
+    const root1 = createRoot();
+    await act(async () => {
+      root1.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    // Default is 'auto' (light mode in Jest -> darkModeEnabled=false)
+    const toggle1 = findByTestId(root1.container, 'reader-dark-mode-toggle');
+    expect(extractAllText(toggle1)).toContain('自動');
+    expect(capturedWebViewProps?.darkModeEnabled).toBe(false);
+
+    // Tap once -> 'on' (forces darkModeEnabled=true)
+    await act(async () => {
+      pressNode(toggle1);
+    });
+    await flushEffects();
+    expect(
+      extractAllText(findByTestId(root1.container, 'reader-dark-mode-toggle'))
+    ).toContain('ON');
+    expect(capturedWebViewProps?.darkModeEnabled).toBe(true);
+    expect(await settingsRepo.getWebViewDarkMode()).toBe('on');
+
+    // Leave article 1 and open article 2 -> 'on' continues
+    await act(async () => {
+      root1.unmount();
+    });
+    await flushEffects();
+
+    mockRouteParams = { id: 'art-dark-2' };
+    const root2 = createRoot();
+    await act(async () => {
+      root2.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(capturedWebViewProps?.darkModeEnabled).toBe(true);
+    expect(
+      extractAllText(findByTestId(root2.container, 'reader-dark-mode-toggle'))
+    ).toContain('ON');
+
+    // Tap -> 'off' -> darkModeEnabled=false
+    await act(async () => {
+      pressNode(findByTestId(root2.container, 'reader-dark-mode-toggle'));
+    });
+    await flushEffects();
+    expect(
+      extractAllText(findByTestId(root2.container, 'reader-dark-mode-toggle'))
+    ).toContain('OFF');
+    expect(capturedWebViewProps?.darkModeEnabled).toBe(false);
+    expect(await settingsRepo.getWebViewDarkMode()).toBe('off');
+
+    // Tap -> back to 'auto'
+    await act(async () => {
+      pressNode(findByTestId(root2.container, 'reader-dark-mode-toggle'));
+    });
+    await flushEffects();
+    expect(
+      extractAllText(findByTestId(root2.container, 'reader-dark-mode-toggle'))
+    ).toContain('自動');
+    expect(await settingsRepo.getWebViewDarkMode()).toBe('auto');
 
     await act(async () => {
       root2.unmount();
