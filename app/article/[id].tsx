@@ -559,16 +559,10 @@ export default function ArticleReaderScreen() {
               accessibilityRole="button"
               accessibilityLabel={`夜間ダークモード切替（現在: ${darkModeButtonLabel}）`}
               onPress={handleCycleWebViewDarkMode}
-              style={[
+              hitSlop={8}
+              style={({ pressed }) => [
                 styles.headerDarkModeBtn,
-                {
-                  backgroundColor: effectiveDarkMode
-                    ? colors.accentSoft
-                    : colors.surfaceSecondary,
-                  borderColor: effectiveDarkMode
-                    ? colors.accent
-                    : colors.border,
-                },
+                pressed ? styles.headerDarkModeBtnPressed : undefined,
               ]}
             >
               <Text
@@ -577,7 +571,7 @@ export default function ArticleReaderScreen() {
                   styles.headerDarkModeText,
                   {
                     color: effectiveDarkMode
-                      ? colors.accentText
+                      ? colors.accent
                       : colors.textSecondary,
                   },
                 ]}
@@ -1125,13 +1119,16 @@ const styles = StyleSheet.create({
     marginHorizontal: 4,
   },
   headerDarkModeBtn: {
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    minHeight: 32,
+    paddingHorizontal: 8,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerDarkModeBtnPressed: {
+    opacity: 0.6,
   },
   headerDarkModeText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
   },
   autoScrollPill: {
