@@ -102,6 +102,7 @@ export default function ArticleReaderScreen() {
   const [readerModeNotice, setReaderModeNotice] = useState<string | null>(null);
   const [adPickerEnabled, setAdPickerEnabled] = useState(false);
   const [adPickerExpandTick, setAdPickerExpandTick] = useState(0);
+  const [adPickerShrinkTick, setAdPickerShrinkTick] = useState(0);
   const [pickedAdTarget, setPickedAdTarget] =
     useState<MusubiWebViewAdPickerEvent | null>(null);
   const [adPickerNotice, setAdPickerNotice] = useState<string | null>(null);
@@ -112,6 +113,14 @@ export default function ArticleReaderScreen() {
         ? getCustomHideSelectorsForUrl(article.url, customAdBlockRules)
         : [],
     [article, customAdBlockRules]
+  );
+
+  const customBlockedDomains = useMemo(
+    () =>
+      customAdBlockRules
+        .filter((rule) => rule.ruleType === 'domain')
+        .map((rule) => rule.pattern),
+    [customAdBlockRules]
   );
 
   const effectiveReaderModeEnabled =
@@ -174,6 +183,10 @@ export default function ArticleReaderScreen() {
 
   const handleExpandAdPickerSelection = useCallback(() => {
     setAdPickerExpandTick((prev) => prev + 1);
+  }, []);
+
+  const handleShrinkAdPickerSelection = useCallback(() => {
+    setAdPickerShrinkTick((prev) => prev + 1);
   }, []);
 
   const handleConfirmBlockPickedAd = useCallback(async () => {
@@ -999,6 +1012,10 @@ export default function ArticleReaderScreen() {
                   : pickedAdTarget.domain
                     ? `ドメイン: ${pickedAdTarget.domain}`
                     : `セレクタ: ${pickedAdTarget.selector}`}
+                {typeof pickedAdTarget.matchCount === 'number' &&
+                pickedAdTarget.selector
+                  ? `（ページ内 ${pickedAdTarget.matchCount}件一致）`
+                  : ''}
               </Text>
               <View style={styles.adPickerActionsRow}>
                 {pickedAdTarget.selector ? (
@@ -1015,6 +1032,23 @@ export default function ArticleReaderScreen() {
                       style={[styles.adPickerBtnText, { color: colors.text }]}
                     >
                       ↑ 親要素
+                    </Text>
+                  </Pressable>
+                ) : null}
+                {pickedAdTarget.canGoBack ? (
+                  <Pressable
+                    testID="reader-adpicker-shrink"
+                    accessibilityRole="button"
+                    onPress={handleShrinkAdPickerSelection}
+                    style={[
+                      styles.adPickerBtn,
+                      { backgroundColor: colors.surfaceSecondary },
+                    ]}
+                  >
+                    <Text
+                      style={[styles.adPickerBtnText, { color: colors.text }]}
+                    >
+                      ↓ 戻す
                     </Text>
                   </Pressable>
                 ) : null}
@@ -1101,7 +1135,9 @@ export default function ArticleReaderScreen() {
           darkModeEnabled={effectiveDarkMode}
           adPickerEnabled={adPickerEnabled}
           adPickerExpandTick={adPickerExpandTick}
+          adPickerShrinkTick={adPickerShrinkTick}
           customHideSelectors={customHideSelectors}
+          customBlockedDomains={customBlockedDomains}
           onLoadStart={handleLoadStart}
           onLoadEnd={handleLoadEnd}
           onAutoScrollStateChange={handleAutoScrollStateChange}

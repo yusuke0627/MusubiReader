@@ -49,6 +49,8 @@ export interface MusubiWebViewAdPickerEvent {
   siteHost: string;
   tagName: string;
   previewText: string;
+  matchCount?: number;
+  canGoBack?: boolean;
 }
 
 export interface CompileAdBlockRulesResult {
@@ -78,7 +80,9 @@ export interface MusubiWebViewProps extends ViewProps {
   darkModeEnabled?: boolean;
   adPickerEnabled?: boolean;
   adPickerExpandTick?: number;
+  adPickerShrinkTick?: number;
   customHideSelectors?: string[];
+  customBlockedDomains?: string[];
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
@@ -110,7 +114,9 @@ interface NativeMusubiWebViewProps extends ViewProps {
   darkModeEnabled: boolean;
   adPickerEnabled: boolean;
   adPickerExpandTick: number;
+  adPickerShrinkTick: number;
   customHideSelectors: string[];
+  customBlockedDomains: string[];
   onLoadStart?: (event: NativeSyntheticEvent<MusubiWebViewLoadStartEvent>) => void;
   onLoadEnd?: (event: NativeSyntheticEvent<MusubiWebViewLoadEndEvent>) => void;
   onAutoScrollStateChange?: (
@@ -187,7 +193,9 @@ export function MusubiWebView({
   darkModeEnabled = false,
   adPickerEnabled = false,
   adPickerExpandTick = 0,
+  adPickerShrinkTick = 0,
   customHideSelectors = [],
+  customBlockedDomains = [],
   onLoadStart,
   onLoadEnd,
   onAutoScrollStateChange,
@@ -232,7 +240,9 @@ export function MusubiWebView({
         darkModeEnabled={darkModeEnabled}
         adPickerEnabled={adPickerEnabled}
         adPickerExpandTick={adPickerExpandTick}
+        adPickerShrinkTick={adPickerShrinkTick}
         customHideSelectors={customHideSelectors}
+        customBlockedDomains={customBlockedDomains}
         onLoadStart={onLoadStart}
         onLoadEnd={onLoadEnd}
         onAutoScrollStateChange={onAutoScrollStateChange}

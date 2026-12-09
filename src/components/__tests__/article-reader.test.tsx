@@ -1065,6 +1065,8 @@ describe('ArticleReaderScreen', () => {
             siteHost: string;
             tagName: string;
             previewText: string;
+            matchCount?: number;
+            canGoBack?: boolean;
           };
         }) => void)
       | undefined;
@@ -1077,18 +1079,27 @@ describe('ArticleReaderScreen', () => {
           siteHost: 'matome.example.jp',
           tagName: 'div',
           previewText: 'PR広告',
+          matchCount: 2,
+          canGoBack: true,
         },
       });
     });
 
-    // 3. Expand to parent increments adPickerExpandTick
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-adpicker-panel'))
+    ).toContain('ページ内 2件一致');
+
+    // 3. Expand to parent & shrink back increment respective ticks
     const tickBefore = Number(capturedWebViewProps?.adPickerExpandTick ?? 0);
+    const shrinkBefore = Number(capturedWebViewProps?.adPickerShrinkTick ?? 0);
     await act(async () => {
       pressNode(findByTestId(root.container, 'reader-adpicker-expand'));
+      pressNode(findByTestId(root.container, 'reader-adpicker-shrink'));
     });
     expect(capturedWebViewProps?.adPickerExpandTick).toBe(tickBefore + 1);
+    expect(capturedWebViewProps?.adPickerShrinkTick).toBe(shrinkBefore + 1);
 
-    // 4. Confirm blocking -> persists both domain & selector, feeds back into customHideSelectors, and recompiles rules
+    // 4. Confirm blocking -> persists both domain & selector, feeds back into customHideSelectors & customBlockedDomains, and recompiles rules
     mockCompileAdBlockRules.mockClear();
     await act(async () => {
       pressNode(findByTestId(root.container, 'reader-adpicker-confirm'));
@@ -1099,6 +1110,9 @@ describe('ArticleReaderScreen', () => {
     expect(capturedWebViewProps?.adPickerEnabled).toBe(false);
     expect(capturedWebViewProps?.customHideSelectors).toEqual([
       'div.sneaky-ad-box',
+    ]);
+    expect(capturedWebViewProps?.customBlockedDomains).toEqual([
+      'sneaky-ad.net',
     ]);
     expect(
       extractAllText(findByTestId(root.container, 'reader-adpicker-notice'))

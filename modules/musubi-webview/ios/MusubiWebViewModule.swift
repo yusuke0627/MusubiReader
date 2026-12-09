@@ -74,8 +74,16 @@ public final class MusubiWebViewModule: Module {
         view.adPickerExpandTick = tick
       }
 
+      Prop("adPickerShrinkTick", 0) { (view, tick: Int) in
+        view.adPickerShrinkTick = tick
+      }
+
       Prop("customHideSelectors", [String]()) { (view, selectors: [String]) in
         view.customHideSelectors = selectors
+      }
+
+      Prop("customBlockedDomains", [String]()) { (view, domains: [String]) in
+        view.customBlockedDomains = domains
       }
 
       OnViewDidUpdateProps { view in
