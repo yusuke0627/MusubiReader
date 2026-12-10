@@ -16,7 +16,7 @@ public final class MusubiWebViewModule: Module {
     }
 
     View(MusubiWebView.self) {
-      Events("onLoadStart", "onLoadEnd", "onAutoScrollStateChange", "onTranslationStateChange", "onReaderModeStateChange")
+      Events("onLoadStart", "onLoadEnd", "onAutoScrollStateChange", "onTranslationStateChange", "onReaderModeStateChange", "onAdPickerSelect")
 
       Prop("url") { (view, url: String?) in
         view.url = url ?? ""
@@ -64,6 +64,26 @@ public final class MusubiWebViewModule: Module {
 
       Prop("darkModeEnabled", false) { (view, enabled: Bool) in
         view.darkModeEnabled = enabled
+      }
+
+      Prop("adPickerEnabled", false) { (view, enabled: Bool) in
+        view.adPickerEnabled = enabled
+      }
+
+      Prop("adPickerExpandTick", 0) { (view, tick: Int) in
+        view.adPickerExpandTick = tick
+      }
+
+      Prop("adPickerShrinkTick", 0) { (view, tick: Int) in
+        view.adPickerShrinkTick = tick
+      }
+
+      Prop("customHideSelectors", [String]()) { (view, selectors: [String]) in
+        view.customHideSelectors = selectors
+      }
+
+      Prop("customBlockedDomains", [String]()) { (view, domains: [String]) in
+        view.customBlockedDomains = domains
       }
 
       OnViewDidUpdateProps { view in

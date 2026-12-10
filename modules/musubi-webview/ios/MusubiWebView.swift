@@ -85,7 +85,7 @@ final class MusubiAdBlockRuleStore {
   }
 }
 
-public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
+public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate, UIGestureRecognizerDelegate {
   var url: String = ""
   var offlineHtmlPath: String?
   var adBlockEnabled: Bool = true
@@ -98,12 +98,18 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   var readerFontSize: Double = 17.0
   var readerLineHeight: Double = 1.75
   var darkModeEnabled: Bool = false
+  var adPickerEnabled: Bool = false
+  var adPickerExpandTick: Int = 0
+  var adPickerShrinkTick: Int = 0
+  var customHideSelectors: [String] = []
+  var customBlockedDomains: [String] = []
 
   let onLoadStart = EventDispatcher()
   let onLoadEnd = EventDispatcher()
   let onAutoScrollStateChange = EventDispatcher()
   let onTranslationStateChange = EventDispatcher()
   let onReaderModeStateChange = EventDispatcher()
+  let onAdPickerSelect = EventDispatcher()
 
   private let webView: WKWebView
   private var displayLink: CADisplayLink?
@@ -114,6 +120,12 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
   private var appliedReaderFontSize: Double = 17.0
   private var appliedReaderLineHeight: Double = 1.75
   private var appliedDarkModeEnabled: Bool = false
+  private var appliedAdPickerEnabled: Bool = false
+  private var appliedAdPickerExpandTick: Int = 0
+  private var appliedAdPickerShrinkTick: Int = 0
+  private var appliedCustomHideSelectors: [String] = []
+  private var appliedCustomBlockedDomains: [String] = []
+  private var adPickerTapRecognizer: UITapGestureRecognizer?
   private var readerRevealFallbackWorkItem: DispatchWorkItem?
   private var readerReadyReportedForCurrentLoad = false
   private var translationGeneration: UInt64 = 0
@@ -143,10 +155,21 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
 
     createdWebView.navigationDelegate = self
     createdWebView.uiDelegate = self
+    let messageHandler = MusubiWeakScriptMessageHandler(target: self)
     createdWebView.configuration.userContentController.add(
-      MusubiWeakScriptMessageHandler(target: self),
+      messageHandler,
       name: "musubiReaderReady"
     )
+    createdWebView.configuration.userContentController.add(
+      messageHandler,
+      name: "musubiAdPicked"
+    )
+    let pickerTap = UITapGestureRecognizer(target: self, action: #selector(handleAdPickerTap(_:)))
+    pickerTap.isEnabled = false
+    pickerTap.cancelsTouchesInView = true
+    pickerTap.delegate = self
+    createdWebView.addGestureRecognizer(pickerTap)
+    self.adPickerTapRecognizer = pickerTap
     addSubview(createdWebView)
 
     NotificationCenter.default.addObserver(
@@ -164,6 +187,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     let controller = webView.configuration.userContentController
     Task { @MainActor in
       controller.removeScriptMessageHandler(forName: "musubiReaderReady")
+      controller.removeScriptMessageHandler(forName: "musubiAdPicked")
     }
     displayLink?.invalidate()
     displayLink = nil
@@ -292,6 +316,11 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       readerFontSize != appliedReaderFontSize ||
       readerLineHeight != appliedReaderLineHeight
     let darkModeChanged = darkModeEnabled != appliedDarkModeEnabled
+    let adPickerChanged = adPickerEnabled != appliedAdPickerEnabled
+    let adPickerExpandChanged = adPickerExpandTick != appliedAdPickerExpandTick
+    let adPickerShrinkChanged = adPickerShrinkTick != appliedAdPickerShrinkTick
+    let customSelectorsChanged = customHideSelectors != appliedCustomHideSelectors
+    let customDomainsChanged = customBlockedDomains != appliedCustomBlockedDomains
 
     if !urlChanged && !adBlockChanged && !preferCacheChanged {
       if translationChanged {
@@ -302,6 +331,30 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         appliedDarkModeEnabled = darkModeEnabled
         updateWebViewDarkBackground()
         applyDarkModeInPage()
+      }
+      if customSelectorsChanged {
+        appliedCustomHideSelectors = customHideSelectors
+        applyCustomHideSelectorsInPage()
+      }
+      if customDomainsChanged {
+        appliedCustomBlockedDomains = customBlockedDomains
+        applyCustomBlockedDomainsInPage()
+      }
+      if adPickerChanged {
+        appliedAdPickerEnabled = adPickerEnabled
+        applyAdPickerStateInPage()
+      }
+      if adPickerExpandChanged {
+        appliedAdPickerExpandTick = adPickerExpandTick
+        if adPickerEnabled {
+          expandAdPickerSelectionInPage()
+        }
+      }
+      if adPickerShrinkChanged {
+        appliedAdPickerShrinkTick = adPickerShrinkTick
+        if adPickerEnabled {
+          shrinkAdPickerSelectionInPage()
+        }
       }
       if readerModeChanged {
         appliedReaderModeEnabled = readerModeEnabled
@@ -331,6 +384,11 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       appliedReaderFontSize = readerFontSize
       appliedReaderLineHeight = readerLineHeight
       appliedDarkModeEnabled = darkModeEnabled
+      appliedAdPickerEnabled = adPickerEnabled
+      appliedAdPickerExpandTick = adPickerExpandTick
+      appliedAdPickerShrinkTick = adPickerShrinkTick
+      appliedCustomHideSelectors = customHideSelectors
+      appliedCustomBlockedDomains = customBlockedDomains
       updateWebViewDarkBackground()
       loadedUrl = normalizedUrl
       appliedPreferOfflineCache = preferOfflineCache
@@ -537,6 +595,22 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         forMainFrameOnly: true
       )
       controller.addUserScript(script)
+      if !customHideSelectors.isEmpty {
+        let customScript = WKUserScript(
+          source: Self.buildCustomHideSelectorsScript(customHideSelectors),
+          injectionTime: .atDocumentEnd,
+          forMainFrameOnly: true
+        )
+        controller.addUserScript(customScript)
+      }
+      if !customBlockedDomains.isEmpty {
+        let domainScript = WKUserScript(
+          source: Self.buildCustomBlockedDomainsScript(customBlockedDomains),
+          injectionTime: .atDocumentEnd,
+          forMainFrameOnly: true
+        )
+        controller.addUserScript(domainScript)
+      }
     }
     if darkModeEnabled {
       let darkStartScript = WKUserScript(
@@ -923,6 +997,15 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
         "blockedCount": 0
       ])
       self.applyDarkModeInPage()
+      if self.adBlockEnabled && !self.customHideSelectors.isEmpty {
+        self.applyCustomHideSelectorsInPage()
+      }
+      if self.adBlockEnabled && !self.customBlockedDomains.isEmpty {
+        self.applyCustomBlockedDomainsInPage()
+      }
+      if self.adPickerEnabled {
+        self.applyAdPickerStateInPage()
+      }
       if self.readerModeEnabled {
         self.applyReaderModeInPage()
       }
@@ -949,6 +1032,15 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
           "blockedCount": count
         ])
         self.applyDarkModeInPage()
+        if self.adBlockEnabled && !self.customHideSelectors.isEmpty {
+          self.applyCustomHideSelectorsInPage()
+        }
+        if self.adBlockEnabled && !self.customBlockedDomains.isEmpty {
+          self.applyCustomBlockedDomainsInPage()
+        }
+        if self.adPickerEnabled {
+          self.applyAdPickerStateInPage()
+        }
         if self.readerModeEnabled {
           self.applyReaderModeInPage()
         }
@@ -1237,7 +1329,7 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
             style.id = 'musubi-reader-style';
             style.textContent = [
               'html.musubi-reader-active, html.musubi-reader-active body { margin: 0 !important; padding: 0 !important; background: #FAF9F6 !important; color: #1C1917 !important; overflow-x: hidden !important; }',
-              'html.musubi-reader-active > body > *:not(#musubi-reader-overlay) { display: none !important; }',
+              'html.musubi-reader-active > body > *:not(#musubi-reader-overlay):not(#musubi-adpicker-box) { display: none !important; }',
               '#musubi-reader-overlay { box-sizing: border-box; max-width: 720px; margin: 0 auto; padding: 20px 18px 64px; font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Hiragino Kaku Gothic ProN", sans-serif; font-size: var(--musubi-reader-font-size, 17px); line-height: var(--musubi-reader-line-height, 1.75); color: #1C1917 !important; background: #FAF9F6 !important; word-break: break-word; overflow-wrap: anywhere; }',
               '#musubi-reader-overlay *:not(img):not(video):not(svg):not(canvas) { color: #1C1917 !important; background-color: transparent !important; border-color: rgba(0,0,0,0.14) !important; text-shadow: none !important; }',
               '#musubi-reader-overlay .musubi-reader-title { font-size: 1.38em; line-height: 1.35; font-weight: 700; margin: 0 0 18px; padding-bottom: 12px; border-bottom: 1px solid rgba(0,0,0,0.12) !important; }',
@@ -1421,6 +1513,507 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       .replacingOccurrences(of: "__CHECK_DARK__", with: checkLiteral)
   }
 
+  // MARK: - Adaptive AdBlock Picker & Custom Hide Selectors
+
+  private func applyCustomHideSelectorsInPage() {
+    guard hasFinishedInitialLoad else {
+      return
+    }
+    let script = Self.buildCustomHideSelectorsScript(customHideSelectors)
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private static func buildCustomHideSelectorsScript(_ selectors: [String]) -> String {
+    let cleaned = selectors
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+      .filter { !$0.isEmpty && $0.count <= 240 }
+    let jsonData = (try? JSONSerialization.data(withJSONObject: cleaned, options: [])) ?? Data("[]".utf8)
+    let jsonLiteral = String(data: jsonData, encoding: .utf8) ?? "[]"
+    return #"""
+      (function() {
+        try {
+          var selectors = __SELECTORS_JSON__;
+          var STYLE_ID = 'musubi-custom-adblock-style';
+          var existing = document.getElementById(STYLE_ID);
+          if (!Array.isArray(selectors) || selectors.length === 0) {
+            if (existing && existing.parentNode) {
+              existing.parentNode.removeChild(existing);
+            }
+            return;
+          }
+          var style = existing || document.createElement('style');
+          style.id = STYLE_ID;
+          style.textContent = selectors.join(',') + '{display:none!important;height:0!important;min-height:0!important;margin:0!important;padding:0!important;}';
+          if (!existing) {
+            (document.head || document.documentElement).appendChild(style);
+          }
+        } catch (e) {}
+      })();
+    """#.replacingOccurrences(of: "__SELECTORS_JSON__", with: jsonLiteral)
+  }
+
+  private func applyCustomBlockedDomainsInPage() {
+    guard hasFinishedInitialLoad else {
+      return
+    }
+    let script = Self.buildCustomBlockedDomainsScript(customBlockedDomains)
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private static func buildCustomBlockedDomainsScript(_ domains: [String]) -> String {
+    let cleaned = domains
+      .map { $0.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+      .filter { !$0.isEmpty }
+    let jsonData = (try? JSONSerialization.data(withJSONObject: cleaned, options: [])) ?? Data("[]".utf8)
+    let jsonLiteral = String(data: jsonData, encoding: .utf8) ?? "[]"
+    return #"""
+      (function() {
+        try {
+          var domains = __DOMAINS_JSON__;
+          if (!Array.isArray(domains) || domains.length === 0) return;
+
+          function matchesBlockedDomain(rawUrl) {
+            if (!rawUrl || rawUrl.indexOf('http') !== 0) return false;
+            try {
+              var host = new URL(rawUrl).hostname.toLowerCase().replace(/^www\./, '');
+              for (var i = 0; i < domains.length; i++) {
+                var d = domains[i];
+                if (host === d || host.endsWith('.' + d)) return true;
+              }
+            } catch (e) {}
+            return false;
+          }
+
+          function hideTarget(el) {
+            if (!el || el.id === 'musubi-reader-overlay') return;
+            el.style.setProperty('display', 'none', 'important');
+            el.style.setProperty('height', '0', 'important');
+            el.style.setProperty('min-height', '0', 'important');
+            el.style.setProperty('margin', '0', 'important');
+            el.style.setProperty('padding', '0', 'important');
+          }
+
+          var iframes = document.querySelectorAll('iframe[src]');
+          for (var i = 0; i < iframes.length; i++) {
+            if (matchesBlockedDomain(iframes[i].getAttribute('src') || '')) {
+              hideTarget(iframes[i]);
+            }
+          }
+
+          var links = document.querySelectorAll('a[href]');
+          for (var j = 0; j < links.length; j++) {
+            var a = links[j];
+            if (matchesBlockedDomain(a.getAttribute('href') || '')) {
+              // Only hide links that look like ad banners (contain img/iframe or have minimal text)
+              var hasMedia = a.querySelector('img, iframe') !== null;
+              var textLen = (a.innerText || '').trim().length;
+              if (hasMedia || textLen < 30) {
+                hideTarget(a);
+              }
+            }
+          }
+        } catch (e) {}
+      })();
+    """#.replacingOccurrences(of: "__DOMAINS_JSON__", with: jsonLiteral)
+  }
+
+  private func applyAdPickerStateInPage() {
+    adPickerTapRecognizer?.isEnabled = adPickerEnabled
+    let enabledLiteral = adPickerEnabled ? "true" : "false"
+    let script = #"""
+      (function() {
+        try {
+          var enabled = __ENABLED__;
+          var BOX_ID = 'musubi-adpicker-box';
+          var LABEL_ID = 'musubi-adpicker-box-label';
+
+          function removeOverlayBox() {
+            var box = document.getElementById(BOX_ID);
+            if (box && box.parentNode) box.parentNode.removeChild(box);
+            if (window.__musubiPickerReposition) {
+              window.removeEventListener('scroll', window.__musubiPickerReposition, true);
+              window.removeEventListener('resize', window.__musubiPickerReposition, true);
+              window.__musubiPickerReposition = null;
+            }
+          }
+
+          function clearHighlight() {
+            removeOverlayBox();
+            window.__musubiPickedEl = null;
+            window.__musubiPickedHistory = [];
+          }
+
+          function updateOverlayBox(el, labelText) {
+            if (!el || !el.getBoundingClientRect) {
+              removeOverlayBox();
+              return;
+            }
+            var rect = el.getBoundingClientRect();
+            var box = document.getElementById(BOX_ID);
+            if (!box) {
+              box = document.createElement('div');
+              box.id = BOX_ID;
+              box.style.cssText = [
+                'position:fixed',
+                'z-index:2147483647',
+                'pointer-events:none',
+                'box-sizing:border-box',
+                'border:3px solid #EF4444',
+                'background:rgba(239,68,68,0.24)',
+                'border-radius:4px',
+                'box-shadow:0 0 0 1px rgba(255,255,255,0.6) inset'
+              ].join(';');
+              var lbl = document.createElement('div');
+              lbl.id = LABEL_ID;
+              lbl.style.cssText = [
+                'position:absolute',
+                'top:-22px',
+                'left:-3px',
+                'background:#EF4444',
+                'color:#FFFFFF',
+                'font-family:-apple-system,sans-serif',
+                'font-size:11px',
+                'font-weight:700',
+                'line-height:16px',
+                'padding:2px 6px',
+                'border-radius:4px 4px 0 0',
+                'white-space:nowrap',
+                'max-width:85vw',
+                'overflow:hidden',
+                'text-overflow:ellipsis'
+              ].join(';');
+              box.appendChild(lbl);
+              (document.body || document.documentElement).appendChild(box);
+            }
+            box.style.left = Math.max(0, Math.round(rect.left)) + 'px';
+            box.style.top = Math.max(0, Math.round(rect.top)) + 'px';
+            box.style.width = Math.max(8, Math.round(rect.width)) + 'px';
+            box.style.height = Math.max(8, Math.round(rect.height)) + 'px';
+            var labelEl = document.getElementById(LABEL_ID);
+            if (labelEl) {
+              labelEl.textContent = labelText + ' (' + Math.round(rect.width) + 'x' + Math.round(rect.height) + ')';
+              labelEl.style.top = rect.top < 26 ? '2px' : '-22px';
+            }
+          }
+
+          function isSafeIdent(token) {
+            if (!token || token.length < 2 || token.length > 60) return false;
+            if (/^musubi-/.test(token)) return false;
+            if (/^[0-9]/.test(token)) return false;
+            if (/[0-9a-f]{8,}/i.test(token)) return false;
+            // Reject disposable randomized IDs (e.g. fykfqavzc9ggc4r829fmggn9oz9h)
+            if (token.length >= 12 && !/[-_]/.test(token) && /[a-z]/i.test(token) && /[0-9]/.test(token)) return false;
+            return /^[A-Za-z_-][A-Za-z0-9_-]*$/.test(token);
+          }
+
+          function collapseRandomSubdomain(host) {
+            var parts = host.split('.');
+            if (parts.length <= 2) return host;
+            var secondLast = parts[parts.length - 2];
+            var last = parts[parts.length - 1];
+            var isMultiTld = (last === 'jp' || last === 'uk' || last === 'au') &&
+              (secondLast === 'co' || secondLast === 'ne' || secondLast === 'or' || secondLast === 'go' || secondLast === 'ac' || secondLast === 'com');
+            var rootLen = isMultiTld ? 3 : 2;
+            if (parts.length > rootLen && (/^[0-9a-z]{1,4}$/.test(parts[0]) || /^stg$|^cdn$|^ad[0-9]*$/i.test(parts[0]))) {
+              return parts.slice(parts.length - rootLen).join('.');
+            }
+            return host;
+          }
+
+          function buildSelector(el) {
+            if (!el || el === document.body || el === document.documentElement) return '';
+            if (el.id && isSafeIdent(el.id)) {
+              return '#' + el.id;
+            }
+            var tag = (el.tagName || 'div').toLowerCase();
+            var clsList = [];
+            if (el.classList) {
+              for (var i = 0; i < el.classList.length && clsList.length < 2; i++) {
+                var c = el.classList[i];
+                if (isSafeIdent(c)) clsList.push(c);
+              }
+            }
+            if (clsList.length > 0) {
+              return tag + '.' + clsList.join('.');
+            }
+            var parent = el.parentElement;
+            if (parent && parent !== document.body && parent !== document.documentElement) {
+              var parentSel = parent.id && isSafeIdent(parent.id)
+                ? ('#' + parent.id)
+                : (parent.tagName || 'div').toLowerCase();
+              var siblings = parent.children;
+              var index = 1;
+              for (var s = 0; s < siblings.length; s++) {
+                if (siblings[s] === el) break;
+                if (siblings[s].tagName === el.tagName) index += 1;
+              }
+              return parentSel + ' > ' + tag + ':nth-of-type(' + index + ')';
+            }
+            return tag;
+          }
+
+          function extractThirdPartyDomain(el, fallbackUrl) {
+            var pageHost = (window.location && window.location.hostname || '').toLowerCase().replace(/^www\./, '');
+            var candidates = [];
+            function collectUrl(raw) {
+              if (!raw || raw.indexOf('http') !== 0) return;
+              try {
+                var h = new URL(raw).hostname.toLowerCase().replace(/^www\./, '');
+                if (h && h !== pageHost && !pageHost.endsWith('.' + h) && !h.endsWith('.' + pageHost)) {
+                  candidates.push(collapseRandomSubdomain(h));
+                }
+              } catch (e) {}
+            }
+            if (fallbackUrl) collectUrl(fallbackUrl);
+            if (el && el.getAttribute) {
+              collectUrl(el.getAttribute('src'));
+              collectUrl(el.getAttribute('href'));
+            }
+            var nested = el && el.querySelectorAll ? el.querySelectorAll('iframe[src], a[href], img[src]') : [];
+            for (var i = 0; i < nested.length && candidates.length === 0; i++) {
+              collectUrl(nested[i].getAttribute('src') || nested[i].getAttribute('href'));
+            }
+            return candidates[0] || '';
+          }
+
+          window.__musubiIsArticleBodyGuard = function(el) {
+            if (!el || el === document.body || el === document.documentElement) return true;
+            var tag = (el.tagName || '').toUpperCase();
+            if (tag === 'ARTICLE' || tag === 'MAIN' || el.id === 'musubi-reader-overlay') return true;
+            var textLen = (el.innerText || '').replace(/\s+/g, ' ').trim().length;
+            var pCount = el.querySelectorAll ? el.querySelectorAll('p, dd').length : 0;
+            if (textLen >= 600 && pCount >= 3) return true;
+            return false;
+          };
+
+          window.__musubiSelectAdElement = function(el, fallbackUrl, historyMode) {
+            if (!el || el === document.body || el === document.documentElement) return;
+            if (!Array.isArray(window.__musubiPickedHistory)) {
+              window.__musubiPickedHistory = [];
+            }
+            if (historyMode === 'push' && window.__musubiPickedEl && window.__musubiPickedEl !== el) {
+              window.__musubiPickedHistory.push(window.__musubiPickedEl);
+            } else if (historyMode !== 'keep') {
+              window.__musubiPickedHistory = [];
+            }
+
+            window.__musubiPickedEl = el;
+            var selector = buildSelector(el);
+            var domain = extractThirdPartyDomain(el, fallbackUrl || '');
+            var siteHost = (window.location && window.location.hostname || '').toLowerCase().replace(/^www\./, '');
+            var previewText = (el.innerText || el.getAttribute('alt') || el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim().slice(0, 80);
+            var matchCount = 1;
+            if (selector) {
+              try {
+                matchCount = document.querySelectorAll(selector).length;
+              } catch (e) {}
+            }
+
+            var labelText = selector || domain || (el.tagName || 'element').toLowerCase();
+            updateOverlayBox(el, labelText);
+
+            if (window.__musubiPickerReposition) {
+              window.removeEventListener('scroll', window.__musubiPickerReposition, true);
+              window.removeEventListener('resize', window.__musubiPickerReposition, true);
+            }
+            window.__musubiPickerReposition = function() {
+              if (window.__musubiPickedEl) {
+                updateOverlayBox(window.__musubiPickedEl, labelText);
+              }
+            };
+            window.addEventListener('scroll', window.__musubiPickerReposition, true);
+            window.addEventListener('resize', window.__musubiPickerReposition, true);
+
+            try {
+              if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.musubiAdPicked) {
+                window.webkit.messageHandlers.musubiAdPicked.postMessage({
+                  selector: selector,
+                  domain: domain,
+                  siteHost: siteHost,
+                  tagName: (el.tagName || '').toLowerCase(),
+                  previewText: previewText,
+                  matchCount: matchCount,
+                  canGoBack: window.__musubiPickedHistory.length > 0
+                });
+              }
+            } catch (e) {}
+          };
+
+          if (!enabled) {
+            clearHighlight();
+          }
+        } catch (e) {}
+      })();
+    """#.replacingOccurrences(of: "__ENABLED__", with: enabledLiteral)
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  @objc private func handleAdPickerTap(_ recognizer: UITapGestureRecognizer) {
+    guard adPickerEnabled, recognizer.state == .ended else {
+      return
+    }
+    let pt = recognizer.location(in: webView)
+    pickAdElementAtPoint(pt)
+  }
+
+  private func pickAdElementAtPoint(_ point: CGPoint) {
+    let x = String(format: "%.1f", Double(point.x))
+    let y = String(format: "%.1f", Double(point.y))
+    let script = #"""
+      (function() {
+        try {
+          var list = document.elementsFromPoint(__X__, __Y__);
+          if (!list || list.length === 0) return;
+          var target = null;
+          for (var i = 0; i < list.length; i++) {
+            var el = list[i];
+            if (!el || el === document.body || el === document.documentElement) continue;
+            if (el.id === 'musubi-reader-overlay') continue;
+            target = el;
+            break;
+          }
+          if (target && typeof window.__musubiSelectAdElement === 'function') {
+            window.__musubiSelectAdElement(target, '');
+          }
+        } catch (e) {}
+      })();
+    """#
+      .replacingOccurrences(of: "__X__", with: x)
+      .replacingOccurrences(of: "__Y__", with: y)
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func pickAdElementByLinkUrl(_ linkUrl: String) {
+    // Ensure helper is installed before selecting from long-press context menu
+    applyAdPickerStateInPage()
+    let jsonData = (try? JSONSerialization.data(withJSONObject: [linkUrl], options: [])) ?? Data("[\"\"]".utf8)
+    let jsonLiteral = String(data: jsonData, encoding: .utf8) ?? "[\"\"]"
+    let script = #"""
+      (function() {
+        try {
+          var targetUrl = (__URL_JSON__)[0] || '';
+          var matched = null;
+          if (targetUrl) {
+            var links = document.querySelectorAll('a[href]');
+            for (var i = 0; i < links.length; i++) {
+              if (links[i].href === targetUrl || links[i].getAttribute('href') === targetUrl) {
+                matched = links[i];
+                break;
+              }
+            }
+          }
+          if (matched && typeof window.__musubiSelectAdElement === 'function') {
+            window.__musubiSelectAdElement(matched, targetUrl);
+            return;
+          }
+          // Fallback: report normalized root domain if DOM node was inside a cross-origin iframe
+          var pageHost = (window.location && window.location.hostname || '').toLowerCase().replace(/^www\./, '');
+          var domain = '';
+          try {
+            var h = new URL(targetUrl).hostname.toLowerCase().replace(/^www\./, '');
+            if (h && h !== pageHost) {
+              var parts = h.split('.');
+              if (parts.length > 2) {
+                var secondLast = parts[parts.length - 2];
+                var last = parts[parts.length - 1];
+                var isMultiTld = (last === 'jp' || last === 'uk' || last === 'au') &&
+                  (secondLast === 'co' || secondLast === 'ne' || secondLast === 'or' || secondLast === 'go' || secondLast === 'ac' || secondLast === 'com');
+                var rootLen = isMultiTld ? 3 : 2;
+                if (parts.length > rootLen && (/^[0-9a-z]{1,4}$/.test(parts[0]) || /^stg$|^cdn$|^ad[0-9]*$/i.test(parts[0]))) {
+                  h = parts.slice(parts.length - rootLen).join('.');
+                }
+              }
+              domain = h;
+            }
+          } catch (e) {}
+          if (domain && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.musubiAdPicked) {
+            window.webkit.messageHandlers.musubiAdPicked.postMessage({
+              selector: '',
+              domain: domain,
+              siteHost: pageHost,
+              tagName: 'a',
+              previewText: targetUrl.slice(0, 80)
+            });
+          }
+        } catch (e) {}
+      })();
+    """#.replacingOccurrences(of: "__URL_JSON__", with: jsonLiteral)
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  public func gestureRecognizer(
+    _ gestureRecognizer: UIGestureRecognizer,
+    shouldRecognizeSimultaneouslyWith otherGestureRecognizer: UIGestureRecognizer
+  ) -> Bool {
+    if gestureRecognizer === adPickerTapRecognizer {
+      return true
+    }
+    return false
+  }
+
+  private func expandAdPickerSelectionInPage() {
+    let script = #"""
+      (function() {
+        try {
+          var current = window.__musubiPickedEl;
+          if (!current || !current.parentElement) return;
+          var parent = current.parentElement;
+          if (typeof window.__musubiIsArticleBodyGuard === 'function' && window.__musubiIsArticleBodyGuard(parent)) {
+            return;
+          }
+          if (typeof window.__musubiSelectAdElement === 'function') {
+            window.__musubiSelectAdElement(parent, '', 'push');
+          }
+        } catch (e) {}
+      })();
+    """#
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  private func shrinkAdPickerSelectionInPage() {
+    let script = #"""
+      (function() {
+        try {
+          if (!Array.isArray(window.__musubiPickedHistory) || window.__musubiPickedHistory.length === 0) {
+            return;
+          }
+          var prev = window.__musubiPickedHistory.pop();
+          if (prev && typeof window.__musubiSelectAdElement === 'function') {
+            window.__musubiSelectAdElement(prev, '', 'keep');
+          }
+        } catch (e) {}
+      })();
+    """#
+    webView.evaluateJavaScript(script, completionHandler: nil)
+  }
+
+  fileprivate func handleAdPickedScriptMessage(_ body: Any) {
+    guard let dict = body as? [String: Any] else {
+      return
+    }
+    let selector = (dict["selector"] as? String) ?? ""
+    let domain = (dict["domain"] as? String) ?? ""
+    let siteHost = (dict["siteHost"] as? String) ?? ""
+    let tagName = (dict["tagName"] as? String) ?? ""
+    let previewText = (dict["previewText"] as? String) ?? ""
+    var payload: [String: Any] = [
+      "selector": selector,
+      "siteHost": siteHost,
+      "tagName": tagName,
+      "previewText": previewText,
+    ]
+    if !domain.isEmpty {
+      payload["domain"] = domain
+    }
+    if let matchCount = dict["matchCount"] as? Int {
+      payload["matchCount"] = matchCount
+    }
+    if let canGoBack = dict["canGoBack"] as? Bool {
+      payload["canGoBack"] = canGoBack
+    }
+    onAdPickerSelect(payload)
+  }
+
   public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
     handleNavigationFailure(error: error)
   }
@@ -1434,6 +2027,14 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     decidePolicyFor navigationAction: WKNavigationAction,
     decisionHandler: @escaping (WKNavigationActionPolicy) -> Void
   ) {
+    if adPickerEnabled && hasFinishedInitialLoad &&
+       (navigationAction.navigationType == .linkActivated ||
+        navigationAction.navigationType == .formSubmitted ||
+        navigationAction.targetFrame?.isMainFrame == true) {
+      decisionHandler(.cancel)
+      return
+    }
+
     guard let requestUrl = navigationAction.request.url,
           let scheme = requestUrl.scheme?.lowercased() else {
       decisionHandler(.cancel)
@@ -1470,6 +2071,9 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
     for navigationAction: WKNavigationAction,
     windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
+    if adPickerEnabled {
+      return nil
+    }
     if navigationAction.targetFrame == nil, let targetUrl = navigationAction.request.url {
       let scheme = targetUrl.scheme?.lowercased()
       if scheme == "http" || scheme == "https" {
@@ -1477,6 +2081,30 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate {
       }
     }
     return nil
+  }
+
+  public func webView(
+    _ webView: WKWebView,
+    contextMenuConfigurationForElement elementInfo: WKContextMenuElementInfo,
+    completionHandler: @escaping (UIContextMenuConfiguration?) -> Void
+  ) {
+    guard let linkUrl = elementInfo.linkURL?.absoluteString, !linkUrl.isEmpty else {
+      completionHandler(nil)
+      return
+    }
+    let config = UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { [weak self] suggestedActions in
+      let blockAction = UIAction(
+        title: "この広告をブロック",
+        image: UIImage(systemName: "shield.slash"),
+        attributes: .destructive
+      ) { [weak self] _ in
+        Task { @MainActor in
+          self?.pickAdElementByLinkUrl(linkUrl)
+        }
+      }
+      return UIMenu(title: "", children: [blockAction] + suggestedActions)
+    }
+    completionHandler(config)
   }
 
   // MARK: - iOS 18+ Bilingual Translation (Immersive Translate Style)
@@ -1904,12 +2532,16 @@ private final class MusubiWeakScriptMessageHandler: NSObject, WKScriptMessageHan
     _ userContentController: WKUserContentController,
     didReceive message: WKScriptMessage
   ) {
-    guard message.name == "musubiReaderReady" else {
-      return
-    }
+    let name = message.name
     let body = message.body
-    Task { @MainActor [weak self] in
-      self?.target?.handleReaderReadyScriptMessage(body)
+    if name == "musubiReaderReady" {
+      Task { @MainActor [weak self] in
+        self?.target?.handleReaderReadyScriptMessage(body)
+      }
+    } else if name == "musubiAdPicked" {
+      Task { @MainActor [weak self] in
+        self?.target?.handleAdPickedScriptMessage(body)
+      }
     }
   }
 }

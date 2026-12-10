@@ -8,6 +8,7 @@ export {
   isHttpUrl,
   MusubiWebView,
   type CompileAdBlockRulesResult,
+  type MusubiWebViewAdPickerEvent,
   type MusubiWebViewAutoScrollEvent,
   type MusubiWebViewLoadEndEvent,
   type MusubiWebViewLoadStartEvent,

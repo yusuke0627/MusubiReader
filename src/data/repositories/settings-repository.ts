@@ -1,4 +1,6 @@
 import type {
+  CustomAdBlockRule,
+  CustomAdBlockRuleType,
   CustomFeed,
   InterestKeyword,
   NgWord,
@@ -489,6 +491,60 @@ export class SettingsRepository {
       [WEBVIEW_DARK_MODE_KEY, normalized, updatedAt]
     );
     return normalized;
+  }
+
+  // --- custom_adblock_rules ---
+
+  async listCustomAdBlockRules(): Promise<CustomAdBlockRule[]> {
+    const rows = await this.db.getAllAsync<{
+      id: string;
+      rule_type: string;
+      pattern: string;
+      site_host: string;
+      sample_url: string;
+      created_at: number;
+    }>(
+      `SELECT id, rule_type, pattern, site_host, sample_url, created_at
+       FROM custom_adblock_rules
+       ORDER BY created_at DESC, id ASC`
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      ruleType: (row.rule_type === 'domain'
+        ? 'domain'
+        : 'selector') as CustomAdBlockRuleType,
+      pattern: row.pattern,
+      siteHost: row.site_host,
+      sampleUrl: row.sample_url,
+      createdAt: row.created_at,
+    }));
+  }
+
+  async upsertCustomAdBlockRule(rule: CustomAdBlockRule): Promise<void> {
+    await this.db.runAsync(
+      `INSERT INTO custom_adblock_rules (id, rule_type, pattern, site_host, sample_url, created_at)
+       VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(id) DO UPDATE SET
+         rule_type = excluded.rule_type,
+         pattern = excluded.pattern,
+         site_host = excluded.site_host,
+         sample_url = excluded.sample_url`,
+      [
+        rule.id,
+        rule.ruleType,
+        rule.pattern,
+        rule.siteHost,
+        rule.sampleUrl,
+        rule.createdAt,
+      ]
+    );
+  }
+
+  async deleteCustomAdBlockRule(id: string): Promise<void> {
+    await this.db.runAsync(
+      'DELETE FROM custom_adblock_rules WHERE id = ?',
+      [id]
+    );
   }
 
   // --- shared helpers ---

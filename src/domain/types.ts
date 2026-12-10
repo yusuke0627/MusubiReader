@@ -118,3 +118,14 @@ export interface CacheEntry {
   readonly cachedAt: number;
   readonly lastAccessedAt: number;
 }
+
+export type CustomAdBlockRuleType = 'domain' | 'selector';
+
+export interface CustomAdBlockRule {
+  readonly id: string;
+  readonly ruleType: CustomAdBlockRuleType;
+  readonly pattern: string;
+  readonly siteHost: string;
+  readonly sampleUrl: string;
+  readonly createdAt: number;
+}

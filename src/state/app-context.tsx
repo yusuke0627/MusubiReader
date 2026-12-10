@@ -20,11 +20,17 @@ import {
   SettingsRepository,
   type WebViewDarkModePreference,
 } from '../data/repositories/settings-repository';
+import {
+  isSafeCssSelector,
+  normalizeAdBlockDomain,
+} from '../domain/adblock-rules';
 import type { PrefetchCandidateOptions } from '../domain/purge-policy';
 import type {
   Article,
   BookmarkFolder,
   CacheEntry,
+  CustomAdBlockRule,
+  CustomAdBlockRuleType,
   CustomFeed,
   InterestKeyword,
   NgWord,
@@ -108,6 +114,7 @@ export interface AppDataContextValue {
   packSettings: UserPackSetting[];
   feedOverrides: UserFeedOverride[];
   customFeeds: CustomFeed[];
+  customAdBlockRules: CustomAdBlockRule[];
   interestKeywords: InterestKeyword[];
   ngWords: NgWord[];
   bookmarkFolders: BookmarkFolder[];
@@ -181,6 +188,13 @@ export interface AppDataContextValue {
     category?: string;
   }) => Promise<{ ok: boolean; error?: string }>;
   deleteCustomFeed: (siteId: string) => Promise<void>;
+  addCustomAdBlockRule: (input: {
+    ruleType: CustomAdBlockRuleType;
+    pattern: string;
+    siteHost?: string;
+    sampleUrl?: string;
+  }) => Promise<boolean>;
+  deleteCustomAdBlockRule: (ruleId: string) => Promise<void>;
 }
 
 const AppDataContext = createContext<AppDataContextValue | null>(null);
@@ -267,10 +281,14 @@ async function buildRuntime(
         .catch(() => {});
     },
     syncAdBlockRulesFn: async () => {
+      const customRules = await settingsRepo
+        .listCustomAdBlockRules()
+        .catch(() => []);
       await syncAndCompileAdBlockRules({
         url: remoteConfig.adBlockRulesUrl,
         fetcher,
         cacheStore: overrides?.adBlockCacheStore,
+        customRules,
       }).catch(() => {});
     },
     getNetworkStateFn:
@@ -317,6 +335,9 @@ export function AppDataProvider({
   const [packSettings, setPackSettings] = useState<UserPackSetting[]>([]);
   const [feedOverrides, setFeedOverrides] = useState<UserFeedOverride[]>([]);
   const [customFeeds, setCustomFeeds] = useState<CustomFeed[]>([]);
+  const [customAdBlockRules, setCustomAdBlockRules] = useState<
+    CustomAdBlockRule[]
+  >([]);
   const [interestKeywords, setInterestKeywords] = useState<InterestKeyword[]>(
     []
   );
@@ -378,6 +399,7 @@ export function AppDataProvider({
       savedAutoScrollEnabled,
       savedAutoScrollSpeedIndex,
       savedWebViewDarkMode,
+      savedCustomAdBlockRules,
     ] = await Promise.all([
       rt.catalogRepo.getResolvedFeeds(),
       rt.settingsRepo.listPackSettings(),
@@ -395,6 +417,7 @@ export function AppDataProvider({
       rt.settingsRepo.getAutoScrollEnabled(),
       rt.settingsRepo.getAutoScrollSpeedIndex(),
       rt.settingsRepo.getWebViewDarkMode(),
+      rt.settingsRepo.listCustomAdBlockRules(),
     ]);
 
     if (!mountedRef.current) {
@@ -406,6 +429,7 @@ export function AppDataProvider({
     setPackSettings(packs);
     setFeedOverrides(overrides);
     setCustomFeeds(custom);
+    setCustomAdBlockRules(savedCustomAdBlockRules);
     setInterestKeywords(keywords);
     setNgWords(ngs);
     setBookmarkFolders(folders);
@@ -1034,6 +1058,76 @@ export function AppDataProvider({
     [loadSnapshot]
   );
 
+  const addCustomAdBlockRule = useCallback(
+    async (input: {
+      ruleType: CustomAdBlockRuleType;
+      pattern: string;
+      siteHost?: string;
+      sampleUrl?: string;
+    }): Promise<boolean> => {
+      const rt = runtimeRef.current;
+      if (!rt) {
+        return false;
+      }
+      const normalizedPattern =
+        input.ruleType === 'domain'
+          ? normalizeAdBlockDomain(input.pattern)
+          : isSafeCssSelector(input.pattern)
+            ? input.pattern.trim()
+            : null;
+      if (!normalizedPattern) {
+        return false;
+      }
+      const normalizedHost = input.siteHost
+        ? (normalizeAdBlockDomain(input.siteHost) ?? '')
+        : '';
+      const existing = await rt.settingsRepo.listCustomAdBlockRules();
+      const duplicate = existing.some(
+        (r) =>
+          r.ruleType === input.ruleType &&
+          r.pattern === normalizedPattern &&
+          r.siteHost === normalizedHost
+      );
+      if (duplicate) {
+        return false;
+      }
+      const nowMs = rt.now();
+      const rule: CustomAdBlockRule = {
+        id: makeRuleId(
+          `adblock-${input.ruleType}`,
+          `${normalizedHost}:${normalizedPattern}`,
+          nowMs
+        ),
+        ruleType: input.ruleType,
+        pattern: normalizedPattern,
+        siteHost: normalizedHost,
+        sampleUrl: (input.sampleUrl ?? '').trim(),
+        createdAt: nowMs,
+      };
+      await rt.settingsRepo.upsertCustomAdBlockRule(rule);
+      const updated = await rt.settingsRepo.listCustomAdBlockRules();
+      if (mountedRef.current) {
+        setCustomAdBlockRules(updated);
+      }
+      void rt.syncAdBlockRulesFn().catch(() => {});
+      return true;
+    },
+    []
+  );
+
+  const deleteCustomAdBlockRule = useCallback(async (ruleId: string) => {
+    const rt = runtimeRef.current;
+    if (!rt) {
+      return;
+    }
+    await rt.settingsRepo.deleteCustomAdBlockRule(ruleId);
+    const updated = await rt.settingsRepo.listCustomAdBlockRules();
+    if (mountedRef.current) {
+      setCustomAdBlockRules(updated);
+    }
+    void rt.syncAdBlockRulesFn().catch(() => {});
+  }, []);
+
   const cancelSyncAndPrefetch = useCallback(() => {
     operationGenRef.current += 1;
     pendingResyncRef.current = false;
@@ -1211,6 +1305,7 @@ export function AppDataProvider({
       packSettings,
       feedOverrides,
       customFeeds,
+      customAdBlockRules,
       interestKeywords,
       ngWords,
       bookmarkFolders,
@@ -1265,6 +1360,8 @@ export function AppDataProvider({
       deleteNgWord,
       addCustomFeed,
       deleteCustomFeed,
+      addCustomAdBlockRule,
+      deleteCustomAdBlockRule,
     }),
     [
       isReady,
@@ -1274,6 +1371,7 @@ export function AppDataProvider({
       packSettings,
       feedOverrides,
       customFeeds,
+      customAdBlockRules,
       interestKeywords,
       ngWords,
       bookmarkFolders,
@@ -1328,6 +1426,8 @@ export function AppDataProvider({
       deleteNgWord,
       addCustomFeed,
       deleteCustomFeed,
+      addCustomAdBlockRule,
+      deleteCustomAdBlockRule,
     ]
   );
 
