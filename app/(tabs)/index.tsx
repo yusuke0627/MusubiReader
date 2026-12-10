@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  Alert,
   FlatList,
   Modal,
   Pressable,
@@ -54,12 +55,15 @@ export default function HomeScreen() {
     prefetchBatchSize,
     dataVersion,
     sessionReadIds,
+    sessionUnreadIds,
     syncNow,
     syncAndPrefetchNow,
     cancelSyncAndPrefetch,
     setPrefetchBatchSize,
     listArticlesByPackAndCategory,
     listArticlesByPacksAndCategory,
+    toggleArticleRead,
+    markArticlesRead,
     toggleSaved,
     muteSite,
   } = useAppData();
@@ -155,12 +159,22 @@ export default function HomeScreen() {
     [articles, cachedIdSet]
   );
 
+  const isEffectivelyRead = useCallback(
+    (article: Article): boolean => {
+      if (sessionReadIds.has(article.id)) {
+        return true;
+      }
+      if (sessionUnreadIds.has(article.id)) {
+        return false;
+      }
+      return article.isRead;
+    },
+    [sessionReadIds, sessionUnreadIds]
+  );
+
   const unreadInTabCount = useMemo(
-    () =>
-      articles.filter(
-        (article) => !article.isRead && !sessionReadIds.has(article.id)
-      ).length,
-    [articles, sessionReadIds]
+    () => articles.filter((article) => !isEffectivelyRead(article)).length,
+    [articles, isEffectivelyRead]
   );
 
   const normalizedSearchQuery = useMemo(
@@ -168,7 +182,7 @@ export default function HomeScreen() {
     [searchQuery]
   );
 
-  const { baseDisplayedArticles, hiddenDuplicateCount } = useMemo(() => {
+  const { baseDisplayedArticles, filteredArticles, hiddenDuplicateCount } = useMemo(() => {
     const filtered = articles.filter((article) => {
       if (
         downloadedOnly &&
@@ -187,13 +201,18 @@ export default function HomeScreen() {
     });
 
     if (!hideDuplicates) {
-      return { baseDisplayedArticles: filtered, hiddenDuplicateCount: 0 };
+      return {
+        baseDisplayedArticles: filtered,
+        filteredArticles: filtered,
+        hiddenDuplicateCount: 0,
+      };
     }
     const doneDedupe = perfSpan('Home.dedupe', `in=${filtered.length}`);
     const deduped = dedupeArticles(filtered, { cachedIds: cachedIdSet });
     doneDedupe(`out=${deduped.articles.length} hidden=${deduped.hiddenCount}`);
     return {
       baseDisplayedArticles: deduped.articles,
+      filteredArticles: filtered,
       hiddenDuplicateCount: deduped.hiddenCount,
     };
   }, [
@@ -209,9 +228,49 @@ export default function HomeScreen() {
       return baseDisplayedArticles;
     }
     return baseDisplayedArticles.filter(
-      (article) => !article.isRead && !sessionReadIds.has(article.id)
+      (article) => !isEffectivelyRead(article)
     );
-  }, [baseDisplayedArticles, unreadOnly, sessionReadIds]);
+  }, [baseDisplayedArticles, unreadOnly, isEffectivelyRead]);
+
+  const unreadDisplayedIds = useMemo(
+    () =>
+      filteredArticles
+        .filter((article) => !isEffectivelyRead(article))
+        .map((article) => article.id),
+    [filteredArticles, isEffectivelyRead]
+  );
+
+  const readExtraData = useMemo(
+    () => ({ sessionReadIds, sessionUnreadIds }),
+    [sessionReadIds, sessionUnreadIds]
+  );
+
+  const handleToggleRead = useCallback(
+    (article: Article) => {
+      void toggleArticleRead(article.id, !article.isRead);
+    },
+    [toggleArticleRead]
+  );
+
+  const handleMarkAllRead = useCallback(() => {
+    if (unreadDisplayedIds.length === 0) {
+      return;
+    }
+    const targetIds = unreadDisplayedIds;
+    Alert.alert(
+      'すべて既読にする',
+      `表示中の未読記事 ${targetIds.length}件 をすべて既読にしますか？`,
+      [
+        { text: 'キャンセル', style: 'cancel' },
+        {
+          text: 'すべて既読にする',
+          onPress: () => {
+            void markArticlesRead(targetIds);
+          },
+        },
+      ]
+    );
+  }, [unreadDisplayedIds, markArticlesRead]);
 
   const handleToggleDownloadedOnly = useCallback(() => {
     setDownloadedOnly((prev) => {
@@ -639,6 +698,28 @@ export default function HomeScreen() {
                 : `ダウンロード済みのみ (${downloadedInTabCount})`}
             </Text>
           </Pressable>
+          <Pressable
+            testID="home-mark-all-read-button"
+            accessibilityRole="button"
+            accessibilityState={{ disabled: unreadDisplayedIds.length === 0 }}
+            disabled={unreadDisplayedIds.length === 0}
+            onPress={handleMarkAllRead}
+            style={[
+              styles.filterChip,
+              {
+                backgroundColor: colors.surfaceSecondary,
+                borderColor: colors.border,
+                opacity: unreadDisplayedIds.length === 0 ? 0.45 : 1,
+              },
+            ]}
+          >
+            <Text
+              numberOfLines={1}
+              style={[styles.filterChipText, { color: colors.textSecondary }]}
+            >
+              ✓ すべて既読
+            </Text>
+          </Pressable>
         </ScrollView>
         {isSyncing || isPrefetching ? (
           <Pressable
@@ -792,7 +873,7 @@ export default function HomeScreen() {
       <FlatList
         testID="home-article-list"
         data={visibleArticles}
-        extraData={sessionReadIds}
+        extraData={readExtraData}
         keyExtractor={(item) => item.id}
         keyboardShouldPersistTaps="handled"
         contentContainerStyle={
@@ -809,18 +890,22 @@ export default function HomeScreen() {
             tintColor={colors.accent}
           />
         }
-        renderItem={({ item }) => (
-          <ArticleRow
-            article={
-              sessionReadIds.has(item.id) && !item.isRead
-                ? { ...item, isRead: true }
-                : item
-            }
-            onPress={handleOpenArticle}
-            onToggleSave={handleToggleSave}
-            onMuteSite={handleMuteSite}
-          />
-        )}
+        renderItem={({ item }) => {
+          const effectiveRead = isEffectivelyRead(item);
+          const resolvedArticle =
+            effectiveRead !== item.isRead
+              ? { ...item, isRead: effectiveRead }
+              : item;
+          return (
+            <ArticleRow
+              article={resolvedArticle}
+              onPress={handleOpenArticle}
+              onToggleSave={handleToggleSave}
+              onToggleRead={handleToggleRead}
+              onMuteSite={handleMuteSite}
+            />
+          );
+        }}
         ListFooterComponent={
           visibleArticles.length === 0 ? undefined : hasMoreArticles ? (
             <Pressable

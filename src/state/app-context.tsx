@@ -134,6 +134,7 @@ export interface AppDataContextValue {
   webViewDarkMode: WebViewDarkModePreference;
   dataVersion: number;
   sessionReadIds: ReadonlySet<string>;
+  sessionUnreadIds: ReadonlySet<string>;
   refreshSnapshot: () => Promise<void>;
   refreshNetworkState: () => Promise<void>;
   syncNow: () => Promise<SyncAllFeedsResult | null>;
@@ -168,6 +169,8 @@ export interface AppDataContextValue {
   getArticleById: (articleId: string) => Promise<Article | null>;
   getCacheEntry: (articleId: string) => Promise<CacheEntry | null>;
   recordArticleRead: (articleId: string, category: string) => Promise<void>;
+  toggleArticleRead: (articleId: string, nextIsRead: boolean) => Promise<void>;
+  markArticlesRead: (articleIds: readonly string[]) => Promise<void>;
   toggleSaved: (articleId: string) => Promise<void>;
   createBookmarkFolder: (name: string) => Promise<BookmarkFolder | null>;
   deleteBookmarkFolder: (folderId: string) => Promise<void>;
@@ -374,6 +377,9 @@ export function AppDataProvider({
     useState<WebViewDarkModePreference>(DEFAULT_WEBVIEW_DARK_MODE);
   const [dataVersion, setDataVersion] = useState(0);
   const [sessionReadIds, setSessionReadIds] = useState<ReadonlySet<string>>(
+    () => new Set()
+  );
+  const [sessionUnreadIds, setSessionUnreadIds] = useState<ReadonlySet<string>>(
     () => new Set()
   );
 
@@ -780,10 +786,102 @@ export function AppDataProvider({
           next.add(articleId);
           return next;
         });
+        setSessionUnreadIds((prev) => {
+          if (!prev.has(articleId)) {
+            return prev;
+          }
+          const next = new Set(prev);
+          next.delete(articleId);
+          return next;
+        });
       }
       const doneRead = perfSpan('recordArticleRead', articleId);
       await rt.articleRepo.recordRead(articleId, category, rt.now());
       doneRead();
+    },
+    []
+  );
+
+  const toggleArticleRead = useCallback(
+    async (articleId: string, nextIsRead: boolean): Promise<void> => {
+      const rt = runtimeRef.current;
+      if (!rt || !articleId) {
+        return;
+      }
+      if (mountedRef.current) {
+        if (nextIsRead) {
+          setSessionReadIds((prev) => {
+            if (prev.has(articleId)) return prev;
+            const next = new Set(prev);
+            next.add(articleId);
+            return next;
+          });
+          setSessionUnreadIds((prev) => {
+            if (!prev.has(articleId)) return prev;
+            const next = new Set(prev);
+            next.delete(articleId);
+            return next;
+          });
+        } else {
+          setSessionUnreadIds((prev) => {
+            if (prev.has(articleId)) return prev;
+            const next = new Set(prev);
+            next.add(articleId);
+            return next;
+          });
+          setSessionReadIds((prev) => {
+            if (!prev.has(articleId)) return prev;
+            const next = new Set(prev);
+            next.delete(articleId);
+            return next;
+          });
+        }
+      }
+      await rt.articleRepo.setArticleRead(articleId, nextIsRead);
+    },
+    []
+  );
+
+  const markArticlesRead = useCallback(
+    async (articleIds: readonly string[]): Promise<void> => {
+      const rt = runtimeRef.current;
+      const uniqueIds = Array.from(new Set(articleIds.filter(Boolean)));
+      if (!rt || uniqueIds.length === 0) {
+        return;
+      }
+      if (mountedRef.current) {
+        setSessionReadIds((prev) => {
+          let changed = false;
+          for (const id of uniqueIds) {
+            if (!prev.has(id)) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return prev;
+          const next = new Set(prev);
+          for (const id of uniqueIds) {
+            next.add(id);
+          }
+          return next;
+        });
+        setSessionUnreadIds((prev) => {
+          let changed = false;
+          for (const id of uniqueIds) {
+            if (prev.has(id)) {
+              changed = true;
+              break;
+            }
+          }
+          if (!changed) return prev;
+          const next = new Set(prev);
+          for (const id of uniqueIds) {
+            next.delete(id);
+          }
+          return next;
+        });
+      }
+      await rt.articleRepo.markArticlesRead(uniqueIds);
     },
     []
   );
@@ -1325,6 +1423,7 @@ export function AppDataProvider({
       webViewDarkMode,
       dataVersion,
       sessionReadIds,
+      sessionUnreadIds,
       refreshSnapshot,
       refreshNetworkState,
       syncNow,
@@ -1347,6 +1446,8 @@ export function AppDataProvider({
       getArticleById,
       getCacheEntry,
       recordArticleRead,
+      toggleArticleRead,
+      markArticlesRead,
       toggleSaved,
       createBookmarkFolder,
       deleteBookmarkFolder,
@@ -1391,6 +1492,7 @@ export function AppDataProvider({
       webViewDarkMode,
       dataVersion,
       sessionReadIds,
+      sessionUnreadIds,
       refreshSnapshot,
       refreshNetworkState,
       syncNow,
@@ -1413,6 +1515,8 @@ export function AppDataProvider({
       getArticleById,
       getCacheEntry,
       recordArticleRead,
+      toggleArticleRead,
+      markArticlesRead,
       toggleSaved,
       createBookmarkFolder,
       deleteBookmarkFolder,
