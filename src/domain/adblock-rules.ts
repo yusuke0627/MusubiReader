@@ -15,7 +15,7 @@ interface ContentRuleEntry {
 const DOMAIN_HOST_PATTERN =
   /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/i;
 
-const UNSAFE_SELECTOR_PATTERN = /[{};<>\\\r\n\0]|javascript:|expression\(/i;
+const UNSAFE_SELECTOR_PATTERN = /[{};<\\\r\n\0]|javascript:|expression\(/i;
 
 /**
  * Normalizes a host or URL string into a lowercase hostname suitable for

@@ -22,8 +22,10 @@ describe('adaptive ad-block custom rules', () => {
   test('validates CSS selectors safely', () => {
     expect(isSafeCssSelector('#sticky-ad-banner')).toBe(true);
     expect(isSafeCssSelector('div.ad-slot.floating')).toBe(true);
+    expect(isSafeCssSelector('#article-contents > span:nth-of-type(1)')).toBe(true);
     expect(isSafeCssSelector('')).toBe(false);
     expect(isSafeCssSelector('div{display:block}')).toBe(false);
+    expect(isSafeCssSelector('<script>alert(1)</script>')).toBe(false);
     expect(isSafeCssSelector('a[href="javascript:alert(1)"]')).toBe(false);
   });
 
