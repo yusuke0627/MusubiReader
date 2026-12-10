@@ -1,4 +1,5 @@
 import React, { act } from 'react';
+import { Alert } from 'react-native';
 import { createRoot, type TestInstance } from 'test-renderer';
 import { openDatabase, type SQLiteBindParams, type SQLiteBindValue, type SQLiteDatabaseLike } from '../../data/database';
 import { ArticleRepository } from '../../data/repositories/article-repository';
@@ -2257,6 +2258,120 @@ describe('MusubiReader UI smoke tests', () => {
     });
     expect(extractAllText(root.container)).toContain('もう読み終わった既読記事');
 
+    await act(async () => {
+      root.unmount();
+    });
+    await flushEffects();
+    close();
+  });
+
+  test('HomeScreen bulk-marks displayed articles read via confirmation alert and supports toggling back to unread without SQLite reload', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+    await catalogRepo.getEffectiveCatalog();
+
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'bulk-ui-1',
+        siteId: 'hamusoku',
+        siteName: 'ハムスター速報',
+        title: '一括既読テスト記事A',
+        url: 'https://hamusoku.example/bulk-1',
+        publishedAt: 2000,
+        isRead: false,
+      }),
+      makeSampleArticle({
+        id: 'bulk-ui-2',
+        siteId: 'alfalfa',
+        siteName: 'アルファルファモザイク',
+        title: '一括既読テスト記事B',
+        url: 'https://alfalfa.example/bulk-2',
+        publishedAt: 1000,
+        isRead: false,
+      }),
+    ]);
+
+    const listSpy = jest.spyOn(articleRepo, 'listByPackAndCategory');
+    const alertSpy = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _msg, buttons) => {
+        const confirmBtn = buttons?.find((b) => b.style !== 'cancel');
+        confirmBtn?.onPress?.();
+      });
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 0,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <HomeScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(
+      extractAllText(findByTestId(root.container, 'home-unread-filter-button'))
+    ).toContain('未読のみ (2)');
+    const callsBeforeBulk = listSpy.mock.calls.length;
+
+    // Tap "✓ すべて既読" -> confirms alert -> marks both read immediately with 0 SQLite list reloads
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-mark-all-read-button'));
+    });
+    await flushEffects();
+
+    expect(alertSpy).toHaveBeenCalledTimes(1);
+    expect(
+      extractAllText(findByTestId(root.container, 'home-unread-filter-button'))
+    ).toContain('未読のみ (0)');
+    expect(listSpy.mock.calls.length).toBe(callsBeforeBulk);
+    expect((await articleRepo.getById('bulk-ui-1'))?.isRead).toBe(true);
+    expect((await articleRepo.getById('bulk-ui-2'))?.isRead).toBe(true);
+
+    // Toggle bulk-ui-1 back to unread via row action menu
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'article-menu-button-bulk-ui-1'));
+    });
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'article-action-read-bulk-ui-1'));
+    });
+    await flushEffects();
+
+    expect(
+      extractAllText(findByTestId(root.container, 'home-unread-filter-button'))
+    ).toContain('未読のみ (1)');
+    expect((await articleRepo.getById('bulk-ui-1'))?.isRead).toBe(false);
+    expect(listSpy.mock.calls.length).toBe(callsBeforeBulk);
+
+    alertSpy.mockRestore();
+    listSpy.mockRestore();
     await act(async () => {
       root.unmount();
     });

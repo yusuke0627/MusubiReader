@@ -1,13 +1,24 @@
-import React, { useState } from 'react';
-import { Pressable, StyleSheet, Text, View } from 'react-native';
+import React, { useMemo, useRef, useState } from 'react';
+import {
+  Animated,
+  PanResponder,
+  Pressable,
+  StyleSheet,
+  Text,
+  View,
+} from 'react-native';
 import type { Article } from '../domain/types';
 import { useThemeColors } from '../theme/tokens';
+
+const SWIPE_TRIGGER_DISTANCE = 72;
+const SWIPE_MAX_OFFSET = 108;
 
 export interface ArticleRowProps {
   article: Article;
   matchedKeywords?: readonly string[];
   onPress: (article: Article) => void;
   onToggleSave: (article: Article) => void;
+  onToggleRead?: (article: Article) => void;
   onMuteSite?: (article: Article) => void;
   folderLabel?: string;
   onPressFolder?: (article: Article) => void;
@@ -50,6 +61,7 @@ export const ArticleRow = React.memo(function ArticleRow({
   matchedKeywords,
   onPress,
   onToggleSave,
+  onToggleRead,
   onMuteSite,
   folderLabel,
   onPressFolder,
@@ -58,20 +70,111 @@ export const ArticleRow = React.memo(function ArticleRow({
   const colors = useThemeColors();
   const [menuOpen, setMenuOpen] = useState(false);
 
+  const translateX = useRef(new Animated.Value(0)).current;
+  const latestRef = useRef({ article, onToggleRead, onToggleSave });
+  latestRef.current = { article, onToggleRead, onToggleSave };
+
+  const panResponder = useMemo(
+    () =>
+      PanResponder.create({
+        onMoveShouldSetPanResponder: (_, gestureState) => {
+          const absDx = Math.abs(gestureState.dx);
+          const absDy = Math.abs(gestureState.dy);
+          if (absDx <= 14 || absDx <= absDy * 1.5) {
+            return false;
+          }
+          if (gestureState.dx > 0 && !latestRef.current.onToggleRead) {
+            return false;
+          }
+          return true;
+        },
+        onPanResponderMove: (_, gestureState) => {
+          const minDx = -SWIPE_MAX_OFFSET;
+          const maxDx = latestRef.current.onToggleRead ? SWIPE_MAX_OFFSET : 0;
+          const clamped = Math.max(minDx, Math.min(maxDx, gestureState.dx));
+          translateX.setValue(clamped);
+        },
+        onPanResponderRelease: (_, gestureState) => {
+          const {
+            article: curArticle,
+            onToggleRead: toggleReadFn,
+            onToggleSave: toggleSaveFn,
+          } = latestRef.current;
+          if (gestureState.dx >= SWIPE_TRIGGER_DISTANCE && toggleReadFn) {
+            toggleReadFn(curArticle);
+          } else if (gestureState.dx <= -SWIPE_TRIGGER_DISTANCE) {
+            toggleSaveFn(curArticle);
+          }
+          Animated.spring(translateX, {
+            toValue: 0,
+            useNativeDriver: true,
+            bounciness: 6,
+            speed: 18,
+          }).start();
+        },
+        onPanResponderTerminate: () => {
+          Animated.spring(translateX, {
+            toValue: 0,
+            useNativeDriver: true,
+            bounciness: 6,
+            speed: 18,
+          }).start();
+        },
+      }),
+    [translateX]
+  );
+
   const relativeTime = formatRelativeTime(article.publishedAt, nowMs);
 
   return (
-    <View
-      testID={`article-card-${article.id}`}
-      style={[
-        styles.card,
-        {
-          backgroundColor: colors.surface,
-          borderColor: colors.border,
-        },
-        article.isRead && styles.cardRead,
-      ]}
-    >
+    <View style={styles.swipeContainer}>
+      <View style={styles.swipeActionsRow} pointerEvents="none">
+        {onToggleRead ? (
+          <View
+            style={[
+              styles.swipeActionLeft,
+              { backgroundColor: colors.accent },
+            ]}
+          >
+            <Text style={styles.swipeActionTextLight}>
+              {article.isRead ? '↩ 未読' : '✓ 既読'}
+            </Text>
+          </View>
+        ) : (
+          <View style={styles.swipeActionSpacer} />
+        )}
+        <View
+          style={[
+            styles.swipeActionRight,
+            { backgroundColor: colors.badgeSavedBg },
+          ]}
+        >
+          <Text
+            style={[
+              styles.swipeActionText,
+              { color: colors.badgeSavedText },
+            ]}
+          >
+            {article.isSaved ? '☆ 解除' : '★ 保存'}
+          </Text>
+        </View>
+      </View>
+
+      <Animated.View
+        style={{ transform: [{ translateX }] }}
+        {...panResponder.panHandlers}
+      >
+        <View
+          testID={`article-card-${article.id}`}
+          style={[
+            styles.card,
+            {
+              backgroundColor: colors.surface,
+              borderColor: colors.border,
+            },
+            article.isRead && styles.cardRead,
+          ]}
+        >
       <Pressable
         testID={`article-row-${article.id}`}
         onPress={() => onPress(article)}
@@ -261,6 +364,22 @@ export const ArticleRow = React.memo(function ArticleRow({
             { borderTopColor: colors.border, backgroundColor: colors.background },
           ]}
         >
+          {onToggleRead ? (
+            <Pressable
+              testID={`article-action-read-${article.id}`}
+              accessibilityRole="button"
+              onPress={() => {
+                setMenuOpen(false);
+                onToggleRead(article);
+              }}
+              style={[styles.actionBtn, { backgroundColor: colors.accentSoft }]}
+            >
+              <Text style={[styles.actionBtnText, { color: colors.accentText }]}>
+                {article.isRead ? '未読に戻す' : '既読にする'}
+              </Text>
+            </Pressable>
+          ) : null}
+
           <Pressable
             testID={`article-action-save-${article.id}`}
             accessibilityRole="button"
@@ -307,14 +426,55 @@ export const ArticleRow = React.memo(function ArticleRow({
           </Pressable>
         </View>
       ) : null}
+        </View>
+      </Animated.View>
     </View>
   );
 });
 
 const styles = StyleSheet.create({
-  card: {
+  swipeContainer: {
     marginHorizontal: 14,
     marginVertical: 5,
+    borderRadius: 12,
+    overflow: 'hidden',
+    position: 'relative',
+  },
+  swipeActionsRow: {
+    position: 'absolute',
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
+    flexDirection: 'row',
+    alignItems: 'stretch',
+    justifyContent: 'space-between',
+  },
+  swipeActionLeft: {
+    width: 112,
+    justifyContent: 'center',
+    alignItems: 'flex-start',
+    paddingLeft: 18,
+  },
+  swipeActionRight: {
+    width: 112,
+    justifyContent: 'center',
+    alignItems: 'flex-end',
+    paddingRight: 18,
+  },
+  swipeActionSpacer: {
+    width: 112,
+  },
+  swipeActionTextLight: {
+    color: '#FFFFFF',
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  swipeActionText: {
+    fontSize: 13,
+    fontWeight: '700',
+  },
+  card: {
     borderRadius: 12,
     borderWidth: StyleSheet.hairlineWidth,
     overflow: 'hidden',

@@ -28,10 +28,12 @@ export default function PickupScreen() {
     interestKeywords,
     dataVersion,
     sessionReadIds,
+    sessionUnreadIds,
     syncNow,
     listPickupArticles,
     addInterestKeyword,
     deleteInterestKeyword,
+    toggleArticleRead,
     toggleSaved,
     muteSite,
   } = useAppData();
@@ -188,7 +190,7 @@ export default function PickupScreen() {
 
       <FlatList
         data={items}
-        extraData={sessionReadIds}
+        extraData={{ sessionReadIds, sessionUnreadIds }}
         keyExtractor={(item) => item.article.id}
         contentContainerStyle={
           items.length === 0 ? styles.emptyListContent : styles.listContent
@@ -200,19 +202,29 @@ export default function PickupScreen() {
             tintColor={colors.accent}
           />
         }
-        renderItem={({ item }) => (
-          <ArticleRow
-            article={
-              sessionReadIds.has(item.article.id) && !item.article.isRead
-                ? { ...item.article, isRead: true }
-                : item.article
-            }
-            matchedKeywords={item.matchedKeywords}
-            onPress={handleOpenArticle}
-            onToggleSave={handleToggleSave}
-            onMuteSite={handleMuteSite}
-          />
-        )}
+        renderItem={({ item }) => {
+          const effectiveRead = sessionReadIds.has(item.article.id)
+            ? true
+            : sessionUnreadIds.has(item.article.id)
+              ? false
+              : item.article.isRead;
+          const resolvedArticle =
+            effectiveRead !== item.article.isRead
+              ? { ...item.article, isRead: effectiveRead }
+              : item.article;
+          return (
+            <ArticleRow
+              article={resolvedArticle}
+              matchedKeywords={item.matchedKeywords}
+              onPress={handleOpenArticle}
+              onToggleSave={handleToggleSave}
+              onToggleRead={(target) =>
+                void toggleArticleRead(target.id, !target.isRead)
+              }
+              onMuteSite={handleMuteSite}
+            />
+          );
+        }}
         ListEmptyComponent={renderEmpty}
       />
     </View>

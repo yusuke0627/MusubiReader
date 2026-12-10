@@ -331,6 +331,37 @@ export class ArticleRepository {
     });
   }
 
+  async setArticleRead(articleId: string, isRead: boolean): Promise<void> {
+    if (!articleId) {
+      return;
+    }
+    await this.db.runAsync('UPDATE articles SET is_read = ? WHERE id = ?', [
+      toSqlBool(isRead),
+      articleId,
+    ]);
+  }
+
+  async markArticlesRead(articleIds: readonly string[]): Promise<number> {
+    const uniqueIds = Array.from(new Set(articleIds.filter(Boolean)));
+    if (uniqueIds.length === 0) {
+      return 0;
+    }
+    const CHUNK_SIZE = 200;
+    let totalChanges = 0;
+    await this.db.withTransactionAsync(async () => {
+      for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
+        const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
+        const placeholders = buildInPlaceholders(chunk.length);
+        const res = await this.db.runAsync(
+          `UPDATE articles SET is_read = 1 WHERE id IN (${placeholders}) AND is_read = 0`,
+          chunk
+        );
+        totalChanges += res.changes;
+      }
+    });
+    return totalChanges;
+  }
+
   async deleteUnsavedArticlesBySite(siteId: string): Promise<void> {
     if (!siteId) {
       return;
