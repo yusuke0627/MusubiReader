@@ -905,4 +905,32 @@ describe('SettingsRepository', () => {
       raw.close();
     }
   });
+
+  test('ArticleRepository bulk-marks articles read and toggles individual read state', async () => {
+    const { adapter, raw } = createInMemorySQLiteAdapter();
+    try {
+      const db = await openDatabase(adapter);
+      const articleRepo = new ArticleRepository(db);
+
+      await articleRepo.upsertArticles([
+        makeArticle({ id: 'bulk-1', isRead: false }),
+        makeArticle({ id: 'bulk-2', isRead: false }),
+        makeArticle({ id: 'bulk-3', isRead: true }),
+      ]);
+
+      const changed = await articleRepo.markArticlesRead([
+        'bulk-1',
+        'bulk-2',
+        'bulk-3',
+      ]);
+      expect(changed).toBe(2);
+      expect((await articleRepo.getById('bulk-1'))?.isRead).toBe(true);
+      expect((await articleRepo.getById('bulk-2'))?.isRead).toBe(true);
+
+      await articleRepo.setArticleRead('bulk-1', false);
+      expect((await articleRepo.getById('bulk-1'))?.isRead).toBe(false);
+    } finally {
+      raw.close();
+    }
+  });
 });
