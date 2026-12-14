@@ -71,6 +71,24 @@ export const ArticleRow = React.memo(function ArticleRow({
   const [menuOpen, setMenuOpen] = useState(false);
 
   const translateX = useRef(new Animated.Value(0)).current;
+  const leftActionOpacity = useMemo(
+    () =>
+      translateX.interpolate({
+        inputRange: [0, 8, 24],
+        outputRange: [0, 0.7, 1],
+        extrapolate: 'clamp',
+      }),
+    [translateX]
+  );
+  const rightActionOpacity = useMemo(
+    () =>
+      translateX.interpolate({
+        inputRange: [-24, -8, 0],
+        outputRange: [1, 0.7, 0],
+        extrapolate: 'clamp',
+      }),
+    [translateX]
+  );
   const latestRef = useRef({ article, onToggleRead, onToggleSave });
   latestRef.current = { article, onToggleRead, onToggleSave };
 
@@ -130,23 +148,23 @@ export const ArticleRow = React.memo(function ArticleRow({
     <View style={styles.swipeContainer}>
       <View style={styles.swipeActionsRow} pointerEvents="none">
         {onToggleRead ? (
-          <View
+          <Animated.View
             style={[
               styles.swipeActionLeft,
-              { backgroundColor: colors.accent },
+              { backgroundColor: colors.accent, opacity: leftActionOpacity },
             ]}
           >
             <Text style={styles.swipeActionTextLight}>
               {article.isRead ? '↩ 未読' : '✓ 既読'}
             </Text>
-          </View>
+          </Animated.View>
         ) : (
           <View style={styles.swipeActionSpacer} />
         )}
-        <View
+        <Animated.View
           style={[
             styles.swipeActionRight,
-            { backgroundColor: colors.badgeSavedBg },
+            { backgroundColor: colors.badgeSavedBg, opacity: rightActionOpacity },
           ]}
         >
           <Text
@@ -157,7 +175,7 @@ export const ArticleRow = React.memo(function ArticleRow({
           >
             {article.isSaved ? '☆ 解除' : '★ 保存'}
           </Text>
-        </View>
+        </Animated.View>
       </View>
 
       <Animated.View
