@@ -176,23 +176,43 @@ export class ArticleRepository {
 
   async listByPackAndCategory(
     packId: string,
-    category?: string,
+    category?: string | readonly string[],
     limit: number = 400
   ): Promise<Article[]> {
     const safeLimit = Math.max(1, Math.floor(limit));
-    const sql =
-      category !== undefined
-        ? `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
-           WHERE pack_id = ? AND category = ?
-           ORDER BY published_at DESC, fetched_at DESC, id ASC
-           LIMIT ?`
-        : `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
+    const categoryList =
+      category === undefined
+        ? undefined
+        : typeof category === 'string'
+          ? [category]
+          : Array.from(new Set(category.filter(Boolean)));
+    if (categoryList && categoryList.length === 0) {
+      return [];
+    }
+
+    let sql: string;
+    let params: Array<string | number>;
+    if (categoryList === undefined) {
+      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
            WHERE pack_id = ?
            ORDER BY published_at DESC, fetched_at DESC, id ASC
            LIMIT ?`;
+      params = [packId, safeLimit];
+    } else if (categoryList.length === 1) {
+      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
+           WHERE pack_id = ? AND category = ?
+           ORDER BY published_at DESC, fetched_at DESC, id ASC
+           LIMIT ?`;
+      params = [packId, categoryList[0], safeLimit];
+    } else {
+      const catPlaceholders = buildInPlaceholders(categoryList.length);
+      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
+           WHERE pack_id = ? AND category IN (${catPlaceholders})
+           ORDER BY published_at DESC, fetched_at DESC, id ASC
+           LIMIT ?`;
+      params = [packId, ...categoryList, safeLimit];
+    }
 
-    const params =
-      category !== undefined ? [packId, category, safeLimit] : [packId, safeLimit];
     const [rows, blocking] = await Promise.all([
       this.db.getAllAsync<ArticleRow>(sql, params),
       this.loadBlockingContext(),
@@ -208,29 +228,47 @@ export class ArticleRepository {
 
   async listByPacksAndCategory(
     packIds: readonly string[],
-    category?: string,
+    category?: string | readonly string[],
     limit: number = 400
   ): Promise<Article[]> {
     if (packIds.length === 0) {
       return [];
     }
     const safeLimit = Math.max(1, Math.floor(limit));
+    const categoryList =
+      category === undefined
+        ? undefined
+        : typeof category === 'string'
+          ? [category]
+          : Array.from(new Set(category.filter(Boolean)));
+    if (categoryList && categoryList.length === 0) {
+      return [];
+    }
+
     const placeholders = buildInPlaceholders(packIds.length);
-    const sql =
-      category !== undefined
-        ? `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
-           WHERE pack_id IN (${placeholders}) AND category = ?
-           ORDER BY published_at DESC, fetched_at DESC, id ASC
-           LIMIT ?`
-        : `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
+    let sql: string;
+    let params: Array<string | number>;
+    if (categoryList === undefined) {
+      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
            WHERE pack_id IN (${placeholders})
            ORDER BY published_at DESC, fetched_at DESC, id ASC
            LIMIT ?`;
+      params = [...packIds, safeLimit];
+    } else if (categoryList.length === 1) {
+      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
+           WHERE pack_id IN (${placeholders}) AND category = ?
+           ORDER BY published_at DESC, fetched_at DESC, id ASC
+           LIMIT ?`;
+      params = [...packIds, categoryList[0], safeLimit];
+    } else {
+      const catPlaceholders = buildInPlaceholders(categoryList.length);
+      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
+           WHERE pack_id IN (${placeholders}) AND category IN (${catPlaceholders})
+           ORDER BY published_at DESC, fetched_at DESC, id ASC
+           LIMIT ?`;
+      params = [...packIds, ...categoryList, safeLimit];
+    }
 
-    const params =
-      category !== undefined
-        ? [...packIds, category, safeLimit]
-        : [...packIds, safeLimit];
     const [rows, blocking] = await Promise.all([
       this.db.getAllAsync<ArticleRow>(sql, params),
       this.loadBlockingContext(),

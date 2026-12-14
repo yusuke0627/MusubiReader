@@ -17,7 +17,6 @@ import {
   type AppRuntimeOverrides,
 } from '../../state/app-context';
 import { ArticleRow } from '../ArticleRow';
-import { CategoryBar } from '../CategoryBar';
 import { PackSwitcher } from '../PackSwitcher';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -31,7 +30,13 @@ jest.mock('expo-router', () => ({
   }),
   Tabs: Object.assign(
     ({ children }: { children?: React.ReactNode }) => children ?? null,
-    { Screen: () => null }
+    {
+      Screen: ({
+        options,
+      }: {
+        options?: { headerRight?: () => React.ReactNode };
+      }) => options?.headerRight?.() ?? null,
+    }
   ),
   Stack: Object.assign(
     ({ children }: { children?: React.ReactNode }) => children ?? null,
@@ -322,39 +327,46 @@ describe('MusubiReader UI smoke tests', () => {
     });
   });
 
-  test('PackSwitcher and CategoryBar emit selection callbacks', async () => {
+  test('PackSwitcher emits switch on unselected pack and opens categories on selected pack re-tap', async () => {
     const onSelectPack = jest.fn();
-    const onSelectCategory = jest.fn();
+    const onOpenCategories = jest.fn();
     const root = createRoot();
 
     await act(async () => {
       root.render(
-        <>
-          <PackSwitcher
-            packs={[
-              { packId: 'matome-5ch', name: '5chまとめ' },
-              { packId: 'tech-jp', name: 'Tech' },
-              { packId: 'my-rss', name: 'マイRSS' },
-            ]}
-            selectedPackId="matome-5ch"
-            onSelectPack={onSelectPack}
-          />
-          <CategoryBar
-            categories={['すべて', 'IT・ガジェット', 'ニュース・雑談']}
-            selectedCategory="すべて"
-            onSelectCategory={onSelectCategory}
-          />
-        </>
+        <PackSwitcher
+          packs={[
+            { packId: 'matome-5ch', name: '5chまとめ', hasCategories: true },
+            { packId: 'musubi-official', name: 'Musubi公式', hasCategories: false },
+            { packId: 'tech-jp', name: 'Tech', hasCategories: true },
+            { packId: 'my-rss', name: 'マイRSS', hasCategories: false },
+          ]}
+          selectedPackId="matome-5ch"
+          selectedCategoryBadge={{ selected: 2, total: 5 }}
+          onSelectPack={onSelectPack}
+          onOpenCategories={onOpenCategories}
+        />
       );
     });
 
+    // 選択中パック（カテゴリ複数あり）は件数バッジ＋▾表示＆再タップでカテゴリ展開
+    expect(
+      extractAllText(findByTestId(root.container, 'pack-tab-matome-5ch'))
+    ).toContain('5chまとめ (2/5)');
+    expect(
+      findByTestId(root.container, 'pack-tab-chevron-matome-5ch')
+    ).toBeDefined();
+    expect(
+      queryByTestId(root.container, 'pack-tab-chevron-musubi-official')
+    ).toBeNull();
+
     await act(async () => {
+      pressNode(findByTestId(root.container, 'pack-tab-matome-5ch'));
       pressNode(findByTestId(root.container, 'pack-tab-tech-jp'));
-      pressNode(findByTestId(root.container, 'category-tab-IT・ガジェット'));
     });
 
+    expect(onOpenCategories).toHaveBeenCalledWith('matome-5ch');
     expect(onSelectPack).toHaveBeenCalledWith('tech-jp');
-    expect(onSelectCategory).toHaveBeenCalledWith('IT・ガジェット');
 
     await act(async () => {
       root.unmount();
@@ -432,22 +444,47 @@ describe('MusubiReader UI smoke tests', () => {
     });
     await flushEffects();
 
-    // Initially displays matome-5ch pack categories & both matome articles
+    // Initially displays matome-5ch pack & both matome articles (no permanent CategoryBar)
     let text = extractAllText(root.container);
     expect(text).toContain('5chまとめ');
-    expect(text).toContain('IT・ガジェット');
     expect(text).toContain('5chまとめの最新ガジェット記事');
     expect(text).toContain('ニュース雑談スレッドまとめ');
     expect(text).not.toContain('ZennのExpo Router解説記事');
+    expect(queryByTestId(root.container, 'home-active-filter-summary')).toBeNull();
 
-    // Filter by category IT・ガジェット
+    // Re-tap selected pack -> opens multi-category picker sheet -> filter by IT・ガジェット only
     await act(async () => {
-      pressNode(findByTestId(root.container, 'category-tab-IT・ガジェット'));
+      pressNode(findByTestId(root.container, 'pack-tab-matome-5ch'));
+    });
+    expect(findByTestId(root.container, 'home-category-sheet')).toBeDefined();
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-clear-all'));
+    });
+    // 0件選択時は適用ボタンが無効（押してもシートが閉じない）
+    expect(
+      findByTestId(root.container, 'home-category-apply').props
+        .accessibilityState
+    ).toEqual({ disabled: true });
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-apply'));
+    });
+    expect(findByTestId(root.container, 'home-category-sheet')).toBeDefined();
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-option-IT・ガジェット'));
+    });
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-apply'));
     });
     await flushEffects();
     text = extractAllText(root.container);
     expect(text).toContain('5chまとめの最新ガジェット記事');
     expect(text).not.toContain('ニュース雑談スレッドまとめ');
+    expect(
+      extractAllText(findByTestId(root.container, 'pack-tab-matome-5ch'))
+    ).toContain('5chまとめ (1/5)');
+    expect(
+      extractAllText(findByTestId(root.container, 'home-active-filter-summary'))
+    ).toContain('カテゴリ: IT・ガジェット');
 
     // Mute site via safe action menu removes its article immediately
     await act(async () => {
@@ -461,7 +498,7 @@ describe('MusubiReader UI smoke tests', () => {
       '5chまとめの最新ガジェット記事'
     );
 
-    // Switch to all-packs view ("すべて") -> combines enabled packs chronologically
+    // Switch to all-packs view ("すべて") -> resets category filter & combines enabled packs chronologically
     await act(async () => {
       pressNode(findByTestId(root.container, 'pack-tab-__ALL__'));
     });
@@ -469,6 +506,7 @@ describe('MusubiReader UI smoke tests', () => {
     text = extractAllText(root.container);
     expect(text).toContain('ニュース雑談スレッドまとめ');
     expect(text).toContain('ZennのExpo Router解説記事');
+    expect(queryByTestId(root.container, 'home-active-filter-summary')).toBeNull();
 
     // Switch to tech-jp pack
     await act(async () => {
@@ -477,7 +515,6 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
 
     text = extractAllText(root.container);
-    expect(text).toContain('開発・技術');
     expect(text).toContain('ZennのExpo Router解説記事');
     expect(text).not.toContain('5chまとめの最新ガジェット記事');
 
@@ -1107,6 +1144,10 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
     expect(await settingsRepo.getPrefetchBatchSize()).toBe(50);
 
+    // Open Home action sheet -> start Wi-Fi DL
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-action-menu-button'));
+    });
     const homePrefetchBtn = findByTestId(
       root.container,
       'home-prefetch-button'
@@ -1292,13 +1333,19 @@ describe('MusubiReader UI smoke tests', () => {
     expect(text).toContain('キャッシュ済みの記事タイトル');
     expect(text).toContain('未ダウンロードの記事タイトル');
 
-    // Toggle downloaded-only filter ON
+    // Open display filter sheet and toggle downloaded-only filter ON
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-filter-menu-button'));
+    });
     await act(async () => {
       pressNode(findByTestId(root.container, 'home-downloaded-filter-button'));
     });
     text = extractAllText(root.container);
     expect(text).toContain('キャッシュ済みの記事タイトル');
     expect(text).not.toContain('未ダウンロードの記事タイトル');
+    expect(
+      extractAllText(findByTestId(root.container, 'home-filter-active-badge'))
+    ).toBe('1');
 
     // Toggle downloaded-only filter OFF
     await act(async () => {
@@ -1307,6 +1354,7 @@ describe('MusubiReader UI smoke tests', () => {
     text = extractAllText(root.container);
     expect(text).toContain('キャッシュ済みの記事タイトル');
     expect(text).toContain('未ダウンロードの記事タイトル');
+    expect(queryByTestId(root.container, 'home-filter-active-badge')).toBeNull();
 
     await act(async () => {
       root.unmount();
@@ -1385,7 +1433,10 @@ describe('MusubiReader UI smoke tests', () => {
       findByTestId(root.container, 'home-cellular-filter-banner')
     ).toBeDefined();
 
-    // User can manually turn off the filter to see all articles
+    // User can manually turn off the filter via display filter sheet to see all articles
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-filter-menu-button'));
+    });
     await act(async () => {
       pressNode(findByTestId(root.container, 'home-downloaded-filter-button'));
     });
@@ -1458,10 +1509,10 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
 
     try {
-      // Background startup sync is in flight: cancel button shows 取得中… ✕, and RefreshControl is NOT refreshing
+      // Background startup sync is in flight: temporary progress banner shows 取得中… with cancel button, and RefreshControl is NOT refreshing
       expect(
         extractAllText(
-          findByTestId(root.container, 'home-prefetch-cancel-button')
+          findByTestId(root.container, 'home-sync-progress-banner')
         )
       ).toContain('取得中…');
       const scrollHosts = root.container.queryAll(
@@ -1473,7 +1524,7 @@ describe('MusubiReader UI smoke tests', () => {
       };
       expect(rcElement.props.refreshing).toBe(false);
 
-      // Tapping cancel aborts the in-flight signal and restores the Wi-Fi DL split button immediately
+      // Tapping cancel aborts the in-flight signal and hides the temporary progress banner immediately
       const cancelBtn = findByTestId(
         root.container,
         'home-prefetch-cancel-button'
@@ -1525,8 +1576,8 @@ describe('MusubiReader UI smoke tests', () => {
       });
       expect(capturedSignal?.aborted).toBe(true);
       expect(
-        extractAllText(findByTestId(root.container, 'home-prefetch-button'))
-      ).toContain('Wi-Fi DL');
+        queryByTestId(root.container, 'home-sync-progress-banner')
+      ).toBeNull();
 
       // Even after the cancelled sync promise settles, startup must NOT chain into prefetchFn
       await act(async () => {
@@ -1536,8 +1587,8 @@ describe('MusubiReader UI smoke tests', () => {
       await flushEffects();
       expect(prefetchFn).not.toHaveBeenCalled();
       expect(
-        extractAllText(findByTestId(root.container, 'home-prefetch-button'))
-      ).toContain('Wi-Fi DL');
+        queryByTestId(root.container, 'home-sync-progress-banner')
+      ).toBeNull();
     } finally {
       await act(async () => {
         resolveSync?.();
@@ -1596,21 +1647,17 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
 
     const callsAfterStartup = prefetchFn.mock.calls.length;
+
+    // Open Action bottom sheet from header right button
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-action-menu-button'));
+    });
+    expect(findByTestId(root.container, 'home-action-sheet')).toBeDefined();
     expect(
       extractAllText(findByTestId(root.container, 'home-prefetch-button'))
-    ).toContain('Wi-Fi DL (20件)');
+    ).toContain('Wi-Fi DL を開始（20件）');
 
-    // Open bottom sheet via chevron button
-    await act(async () => {
-      pressNode(
-        findByTestId(root.container, 'home-prefetch-count-picker-button')
-      );
-    });
-    expect(
-      findByTestId(root.container, 'home-prefetch-count-sheet')
-    ).toBeDefined();
-
-    // Pick 100件 -> updates count, persists to DB, does NOT auto-run prefetchFn
+    // Pick 100件 pill inside the same action sheet -> updates count, persists to DB, does NOT auto-run prefetchFn
     await act(async () => {
       pressNode(findByTestId(root.container, 'home-prefetch-count-option-100'));
     });
@@ -1619,7 +1666,7 @@ describe('MusubiReader UI smoke tests', () => {
     expect(await settingsRepo.getPrefetchBatchSize()).toBe(100);
     expect(
       extractAllText(findByTestId(root.container, 'home-prefetch-button'))
-    ).toContain('Wi-Fi DL (100件)');
+    ).toContain('Wi-Fi DL を開始（100件）');
     expect(prefetchFn).toHaveBeenCalledTimes(callsAfterStartup);
 
     await act(async () => {
@@ -1957,19 +2004,28 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
     await flushEffects();
 
-    // Default ON: hides 1 duplicate and shows (-1) badge on chip
-    const dedupeBtn = findByTestId(root.container, 'home-dedupe-filter-button');
-    expect(extractAllText(dedupeBtn)).toContain('重複除外 (-1)');
+    // Default ON: hides 1 duplicate; header badge is hidden while all filters are default
+    expect(queryByTestId(root.container, 'home-filter-active-badge')).toBeNull();
     expect(extractAllText(root.container)).toContain('ハムスター速報');
     expect(extractAllText(root.container)).not.toContain('痛いニュース');
     expect(extractAllText(root.container)).toContain('アルファルファモザイク');
 
-    // Toggle OFF: both duplicate sites become visible
+    // Open display filter sheet -> check duplicate count description & toggle OFF
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-filter-menu-button'));
+    });
+    const dedupeBtn = findByTestId(root.container, 'home-dedupe-filter-button');
+    expect(extractAllText(dedupeBtn)).toContain('-1件');
+
+    // Toggle OFF: both duplicate sites become visible and header badge shows 1 non-default filter
     await act(async () => {
       pressNode(dedupeBtn);
     });
     expect(extractAllText(root.container)).toContain('ハムスター速報');
     expect(extractAllText(root.container)).toContain('痛いニュース');
+    expect(
+      extractAllText(findByTestId(root.container, 'home-filter-active-badge'))
+    ).toBe('1');
 
     await act(async () => {
       root.unmount();
@@ -2241,9 +2297,12 @@ describe('MusubiReader UI smoke tests', () => {
       expect.arrayContaining([expect.objectContaining({ opacity: 0.68 })])
     );
 
-    // Toggle 未読のみ (1) -> hides read article, keeps unread article
+    // Open display filter sheet & toggle 未読のみ -> hides read article, keeps unread article
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-filter-menu-button'));
+    });
     const unreadBtn = findByTestId(root.container, 'home-unread-filter-button');
-    expect(extractAllText(unreadBtn)).toContain('未読のみ (1)');
+    expect(extractAllText(unreadBtn)).toContain('未読 1件');
     await act(async () => {
       pressNode(unreadBtn);
     });
@@ -2336,21 +2395,37 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
     await flushEffects();
 
+    // Open filter sheet to check initial unread count (2)
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-filter-menu-button'));
+    });
     expect(
       extractAllText(findByTestId(root.container, 'home-unread-filter-button'))
-    ).toContain('未読のみ (2)');
+    ).toContain('未読 2件');
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-filter-sheet-close'));
+    });
     const callsBeforeBulk = listSpy.mock.calls.length;
 
-    // Tap "✓ すべて既読" -> confirms alert -> marks both read immediately with 0 SQLite list reloads
+    // Open Action sheet -> tap "表示中の未読をすべて既読" -> confirms alert -> marks both read immediately with 0 SQLite list reloads
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-action-menu-button'));
+    });
     await act(async () => {
       pressNode(findByTestId(root.container, 'home-mark-all-read-button'));
     });
     await flushEffects();
 
     expect(alertSpy).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-filter-menu-button'));
+    });
     expect(
       extractAllText(findByTestId(root.container, 'home-unread-filter-button'))
-    ).toContain('未読のみ (0)');
+    ).toContain('未読 0件');
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-filter-sheet-close'));
+    });
     expect(listSpy.mock.calls.length).toBe(callsBeforeBulk);
     expect((await articleRepo.getById('bulk-ui-1'))?.isRead).toBe(true);
     expect((await articleRepo.getById('bulk-ui-2'))?.isRead).toBe(true);
@@ -2364,14 +2439,195 @@ describe('MusubiReader UI smoke tests', () => {
     });
     await flushEffects();
 
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-filter-menu-button'));
+    });
     expect(
       extractAllText(findByTestId(root.container, 'home-unread-filter-button'))
-    ).toContain('未読のみ (1)');
+    ).toContain('未読 1件');
     expect((await articleRepo.getById('bulk-ui-1'))?.isRead).toBe(false);
     expect(listSpy.mock.calls.length).toBe(callsBeforeBulk);
 
     alertSpy.mockRestore();
     listSpy.mockRestore();
+    await act(async () => {
+      root.unmount();
+    });
+    await flushEffects();
+    close();
+  });
+
+  test('HomeScreen supports multi-category selection across packs, hides chevron on single-category packs, and resets via summary bar', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+
+    await settingsRepo.upsertPackSetting({
+      packId: 'tech-jp',
+      enabled: true,
+      updatedAt: Date.now(),
+    });
+    await catalogRepo.getEffectiveCatalog();
+
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'multi-1',
+        packId: 'matome-5ch',
+        siteId: 'it-sokuhou',
+        siteName: 'IT速報',
+        category: 'IT・ガジェット',
+        title: 'ガジェット記事',
+        url: 'https://example.com/multi-1',
+        publishedAt: 4000,
+      }),
+      makeSampleArticle({
+        id: 'multi-2',
+        packId: 'matome-5ch',
+        siteId: 'alfalfa',
+        siteName: 'アルファルファモザイク',
+        category: 'ニュース・雑談',
+        title: 'ニュース雑談記事',
+        url: 'https://example.com/multi-2',
+        publishedAt: 3000,
+      }),
+      makeSampleArticle({
+        id: 'multi-3',
+        packId: 'matome-5ch',
+        siteId: 'kabumatome',
+        siteName: '市況かぶ全力2階建',
+        category: '経済・マネー',
+        title: '経済マネー記事',
+        url: 'https://example.com/multi-3',
+        publishedAt: 2000,
+      }),
+      makeSampleArticle({
+        id: 'multi-4',
+        packId: 'tech-jp',
+        siteId: 'zenn-trend',
+        siteName: 'Zenn トレンド',
+        category: '開発・技術',
+        title: 'Zenn技術記事',
+        url: 'https://example.com/multi-4',
+        publishedAt: 5000,
+      }),
+    ]);
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 0,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <HomeScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    // Select 2 categories in matome-5ch: IT・ガジェット + 経済・マネー
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'pack-tab-matome-5ch'));
+    });
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-clear-all'));
+    });
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-option-IT・ガジェット'));
+      pressNode(findByTestId(root.container, 'home-category-option-経済・マネー'));
+    });
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-apply'));
+    });
+    await flushEffects();
+
+    let text = extractAllText(root.container);
+    expect(text).toContain('ガジェット記事');
+    expect(text).toContain('経済マネー記事');
+    expect(text).not.toContain('ニュース雑談記事');
+    expect(
+      extractAllText(findByTestId(root.container, 'pack-tab-matome-5ch'))
+    ).toContain('5chまとめ (2/5)');
+    expect(
+      extractAllText(findByTestId(root.container, 'home-active-filter-summary'))
+    ).toContain('カテゴリ 2/5');
+
+    // One-tap reset on summary bar restores all categories & hides summary bar
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-active-filter-reset'));
+    });
+    await flushEffects();
+    expect(queryByTestId(root.container, 'home-active-filter-summary')).toBeNull();
+    expect(extractAllText(root.container)).toContain('ニュース雑談記事');
+
+    // Single-category pack (musubi-official) hides chevron and does not open category sheet on re-tap
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'pack-tab-musubi-official'));
+    });
+    await flushEffects();
+    expect(
+      queryByTestId(root.container, 'pack-tab-chevron-musubi-official')
+    ).toBeNull();
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'pack-tab-musubi-official'));
+    });
+    expect(queryByTestId(root.container, 'home-category-sheet')).toBeNull();
+
+    // "すべて" pack groups categories by enabled pack and allows cross-pack multi-select
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'pack-tab-__ALL__'));
+    });
+    await flushEffects();
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'pack-tab-__ALL__'));
+    });
+    expect(
+      findByTestId(root.container, 'home-category-section-matome-5ch')
+    ).toBeDefined();
+    expect(
+      findByTestId(root.container, 'home-category-section-tech-jp')
+    ).toBeDefined();
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-clear-all'));
+    });
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-option-IT・ガジェット'));
+      pressNode(findByTestId(root.container, 'home-category-option-開発・技術'));
+    });
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-category-apply'));
+    });
+    await flushEffects();
+
+    text = extractAllText(root.container);
+    expect(text).toContain('ガジェット記事');
+    expect(text).toContain('Zenn技術記事');
+    expect(text).not.toContain('ニュース雑談記事');
+    expect(text).not.toContain('経済マネー記事');
+
     await act(async () => {
       root.unmount();
     });

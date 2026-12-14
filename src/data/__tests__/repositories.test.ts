@@ -933,4 +933,67 @@ describe('SettingsRepository', () => {
       raw.close();
     }
   });
+
+  test('ArticleRepository filters by multiple categories for both single-pack and multi-pack queries', async () => {
+    const { adapter, raw } = createInMemorySQLiteAdapter();
+    try {
+      const db = await openDatabase(adapter);
+      const articleRepo = new ArticleRepository(db);
+
+      await articleRepo.upsertArticles([
+        makeArticle({
+          id: 'mc-1',
+          packId: 'matome-5ch',
+          category: 'IT・ガジェット',
+          publishedAt: 5000,
+        }),
+        makeArticle({
+          id: 'mc-2',
+          packId: 'matome-5ch',
+          category: 'ニュース・雑談',
+          publishedAt: 4000,
+        }),
+        makeArticle({
+          id: 'mc-3',
+          packId: 'matome-5ch',
+          category: '経済・マネー',
+          publishedAt: 3000,
+        }),
+        makeArticle({
+          id: 'mc-4',
+          packId: 'tech-jp',
+          category: 'エンジニア',
+          publishedAt: 6000,
+        }),
+        makeArticle({
+          id: 'mc-5',
+          packId: 'tech-jp',
+          category: 'ITニュース',
+          publishedAt: 2000,
+        }),
+      ]);
+
+      const singlePackMultiCat = await articleRepo.listByPackAndCategory(
+        'matome-5ch',
+        ['IT・ガジェット', '経済・マネー']
+      );
+      expect(singlePackMultiCat.map((a) => a.id)).toEqual(['mc-1', 'mc-3']);
+
+      const multiPackMultiCat = await articleRepo.listByPacksAndCategory(
+        ['matome-5ch', 'tech-jp'],
+        ['IT・ガジェット', 'エンジニア']
+      );
+      expect(multiPackMultiCat.map((a) => a.id)).toEqual(['mc-4', 'mc-1']);
+
+      // 空配列は安全に 0 件を返す
+      expect(
+        await articleRepo.listByPackAndCategory('matome-5ch', [])
+      ).toEqual([]);
+      expect(
+        await articleRepo.listByPacksAndCategory(['matome-5ch', 'tech-jp'], [])
+      ).toEqual([]);
+    } finally {
+      raw.close();
+    }
+  });
 });

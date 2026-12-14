@@ -156,11 +156,11 @@ export interface AppDataContextValue {
   clearPrefetchCache: () => Promise<void>;
   listArticlesByPackAndCategory: (
     packId: string,
-    category?: string
+    category?: string | readonly string[]
   ) => Promise<Article[]>;
   listArticlesByPacksAndCategory: (
     packIds: readonly string[],
-    category?: string
+    category?: string | readonly string[]
   ) => Promise<Article[]>;
   listPickupArticles: () => Promise<
     Array<{ article: Article; matchedKeywords: string[] }>
@@ -261,6 +261,7 @@ async function buildRuntime(
           maxBatch,
           preferredPackId: options?.preferredPackId,
           preferredCategory: options?.preferredCategory,
+          preferredCategories: options?.preferredCategories,
           signal: options?.signal,
         });
       }),
@@ -709,7 +710,10 @@ export function AppDataProvider({
   }, [runtimeOverrides, refreshNetworkState, syncNow, prefetchNow]);
 
   const listArticlesByPackAndCategory = useCallback(
-    async (packId: string, category?: string): Promise<Article[]> => {
+    async (
+      packId: string,
+      category?: string | readonly string[]
+    ): Promise<Article[]> => {
       const rt = runtimeRef.current;
       if (!rt) {
         return [];
@@ -722,7 +726,7 @@ export function AppDataProvider({
   const listArticlesByPacksAndCategory = useCallback(
     async (
       packIds: readonly string[],
-      category?: string
+      category?: string | readonly string[]
     ): Promise<Article[]> => {
       const rt = runtimeRef.current;
       if (!rt) {
