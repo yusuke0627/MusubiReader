@@ -245,6 +245,72 @@ describe('selectPrefetchCandidates', () => {
     ]);
   });
 
+  test('prioritizes multiple preferredCategories both within a pack and across all packs', () => {
+    const articles: Article[] = [
+      makeArticle({
+        id: '5ch-news',
+        packId: 'matome-5ch',
+        category: 'ニュース・雑談',
+        publishedAt: NOW_MS - 1_000,
+      }),
+      makeArticle({
+        id: '5ch-it',
+        packId: 'matome-5ch',
+        category: 'IT・ガジェット',
+        publishedAt: NOW_MS - 2_000,
+      }),
+      makeArticle({
+        id: 'tech-eng',
+        packId: 'tech-jp',
+        category: 'エンジニア',
+        publishedAt: NOW_MS - 3_000,
+      }),
+      makeArticle({
+        id: 'tech-hw',
+        packId: 'tech-jp',
+        category: 'ハードウェア',
+        publishedAt: NOW_MS - 4_000,
+      }),
+    ];
+
+    // パック指定あり + 複数カテゴリ
+    const withinPack = selectPrefetchCandidates(
+      articles,
+      new Set(),
+      new Set(),
+      new Set(),
+      4,
+      {
+        preferredPackId: 'tech-jp',
+        preferredCategories: ['エンジニア', 'ハードウェア'],
+      }
+    );
+    expect(withinPack.map((a) => a.id)).toEqual([
+      'tech-eng',
+      'tech-hw',
+      '5ch-news',
+      '5ch-it',
+    ]);
+
+    // すべてタブ（preferredPackId なし）+ 複数カテゴリ横断優先
+    const acrossPacks = selectPrefetchCandidates(
+      articles,
+      new Set(),
+      new Set(),
+      new Set(),
+      4,
+      {
+        preferredCategories: ['IT・ガジェット', 'ハードウェア'],
+      }
+    );
+    expect(acrossPacks.map((a) => a.id)).toEqual([
+      '5ch-it',
+      'tech-hw',
+      '5ch-news',
+      'tech-eng',
+    ]);
+  });
+
   test('falls back to newest unread articles when read history and keywords are empty', () => {
     const articles: Article[] = [
       makeArticle({

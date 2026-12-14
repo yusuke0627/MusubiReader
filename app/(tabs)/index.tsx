@@ -1,25 +1,29 @@
+import { Tabs } from 'expo-router';
+import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Modal,
   Pressable,
   RefreshControl,
-  ScrollView,
   StyleSheet,
   Text,
   TextInput,
   View,
 } from 'react-native';
 import { ArticleRow } from '../../src/components/ArticleRow';
-import { ALL_CATEGORIES, CategoryBar } from '../../src/components/CategoryBar';
+import {
+  CategoryPickerSheet,
+  DisplayFilterSheet,
+  HomeActionSheet,
+  type CategorySection,
+} from '../../src/components/HomeSheets';
 import {
   ALL_PACKS_ID,
   PackSwitcher,
   type PackTabItem,
 } from '../../src/components/PackSwitcher';
-import { PREFETCH_BATCH_SIZE_OPTIONS } from '../../src/data/repositories/settings-repository';
 import { MY_RSS_PACK_ID } from '../../src/domain/catalog-merge';
 import { dedupeArticles } from '../../src/domain/dedupe';
 import type { Article } from '../../src/domain/types';
@@ -29,14 +33,6 @@ import { useThemeColors } from '../../src/theme/tokens';
 import { perfLog, perfSpan } from '../../src/utils/perf-logger';
 
 export const HOME_PAGE_SIZE = 40;
-
-const PREFETCH_BATCH_DESCRIPTIONS: Record<number, string> = {
-  10: 'サクッと短時間',
-  20: 'ちょい外出',
-  30: 'バランス',
-  50: '半日のお出かけ',
-  100: '長時間・ガッツリ',
-};
 
 export default function HomeScreen() {
   const colors = useThemeColors();
@@ -68,12 +64,14 @@ export default function HomeScreen() {
     muteSite,
   } = useAppData();
 
-  const availablePacks = useMemo<PackTabItem[]>(() => {
+  const enabledPackDefinitions = useMemo<
+    Array<{ packId: string; name: string }>
+  >(() => {
     if (!catalog) {
       return [];
     }
     const settingMap = new Map(packSettings.map((s) => [s.packId, s.enabled]));
-    const items: PackTabItem[] = [{ packId: ALL_PACKS_ID, name: 'すべて' }];
+    const items: Array<{ packId: string; name: string }> = [];
 
     for (const pack of catalog.packs) {
       const enabled = settingMap.get(pack.packId) ?? pack.defaultEnabled;
@@ -91,11 +89,8 @@ export default function HomeScreen() {
   }, [catalog, packSettings]);
 
   const enabledPackIds = useMemo(
-    () =>
-      availablePacks
-        .filter((pack) => pack.packId !== ALL_PACKS_ID)
-        .map((pack) => pack.packId),
-    [availablePacks]
+    () => enabledPackDefinitions.map((pack) => pack.packId),
+    [enabledPackDefinitions]
   );
 
   const enabledPackIdSet = useMemo(
@@ -103,13 +98,65 @@ export default function HomeScreen() {
     [enabledPackIds]
   );
 
+  // パックごとの有効カテゴリ一覧を集計する（カテゴリ1個以下のパックは ▾ 非表示）
+  const categoriesByPackId = useMemo(() => {
+    const map = new Map<string, string[]>();
+    const allSeen = new Set<string>();
+    const allList: string[] = [];
+
+    for (const feed of resolvedFeeds) {
+      if (!feed.enabled || feed.muted || !feed.category) {
+        continue;
+      }
+      let packList = map.get(feed.packId);
+      if (!packList) {
+        packList = [];
+        map.set(feed.packId, packList);
+      }
+      if (!packList.includes(feed.category)) {
+        packList.push(feed.category);
+      }
+      if (enabledPackIdSet.has(feed.packId) && !allSeen.has(feed.category)) {
+        allSeen.add(feed.category);
+        allList.push(feed.category);
+      }
+    }
+    map.set(ALL_PACKS_ID, allList);
+    return map;
+  }, [resolvedFeeds, enabledPackIdSet]);
+
+  const availablePacks = useMemo<PackTabItem[]>(() => {
+    if (!catalog) {
+      return [];
+    }
+    const items: PackTabItem[] = [
+      {
+        packId: ALL_PACKS_ID,
+        name: 'すべて',
+        hasCategories: (categoriesByPackId.get(ALL_PACKS_ID)?.length ?? 0) > 1,
+      },
+    ];
+    for (const pack of enabledPackDefinitions) {
+      items.push({
+        packId: pack.packId,
+        name: pack.name,
+        hasCategories: (categoriesByPackId.get(pack.packId)?.length ?? 0) > 1,
+      });
+    }
+    return items;
+  }, [catalog, enabledPackDefinitions, categoriesByPackId]);
+
   const [selectedPackId, setSelectedPackId] = useState<string>('matome-5ch');
-  const [selectedCategory, setSelectedCategory] =
-    useState<string>(ALL_CATEGORIES);
+  // null は全カテゴリ選択（絞り込みなし）を表す
+  const [selectedCategories, setSelectedCategories] = useState<string[] | null>(
+    null
+  );
   const [articles, setArticles] = useState<Article[]>([]);
   const [isLoadingArticles, setIsLoadingArticles] = useState(false);
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
-  const [isCountPickerOpen, setIsCountPickerOpen] = useState(false);
+  const [isFilterSheetOpen, setIsFilterSheetOpen] = useState(false);
+  const [isActionSheetOpen, setIsActionSheetOpen] = useState(false);
+  const [isCategorySheetOpen, setIsCategorySheetOpen] = useState(false);
   const [downloadedOnly, setDownloadedOnly] = useState(false);
   const [unreadOnly, setUnreadOnly] = useState(false);
   const [hideDuplicates, setHideDuplicates] = useState(true);
@@ -118,6 +165,102 @@ export default function HomeScreen() {
   const manualFilterOverrideRef = useRef<boolean | null>(null);
   const lastNetworkTypeRef = useRef<string | undefined>(undefined);
 
+  const selectedPackName = useMemo(
+    () =>
+      availablePacks.find((pack) => pack.packId === selectedPackId)?.name ??
+      'すべて',
+    [availablePacks, selectedPackId]
+  );
+
+  // カテゴリ選択シート用セクション（「すべて」タブではパック別にグルーピング）
+  const categorySections = useMemo<CategorySection[]>(() => {
+    if (selectedPackId === ALL_PACKS_ID) {
+      const seen = new Set<string>();
+      const sections: CategorySection[] = [];
+      for (const pack of enabledPackDefinitions) {
+        const packCats = categoriesByPackId.get(pack.packId) ?? [];
+        const uniqueForSection: string[] = [];
+        for (const cat of packCats) {
+          if (!seen.has(cat)) {
+            seen.add(cat);
+            uniqueForSection.push(cat);
+          }
+        }
+        if (uniqueForSection.length > 0) {
+          sections.push({
+            packId: pack.packId,
+            packName: pack.name,
+            categories: uniqueForSection,
+          });
+        }
+      }
+      return sections;
+    }
+
+    const packCats = categoriesByPackId.get(selectedPackId) ?? [];
+    if (packCats.length === 0) {
+      return [];
+    }
+    return [
+      {
+        packId: selectedPackId,
+        packName: selectedPackName,
+        categories: packCats,
+      },
+    ];
+  }, [
+    selectedPackId,
+    selectedPackName,
+    enabledPackDefinitions,
+    categoriesByPackId,
+  ]);
+
+  const allCategories = useMemo(
+    () => categorySections.flatMap((section) => [...section.categories]),
+    [categorySections]
+  );
+
+  const effectiveSelectedCategories = useMemo<string[] | null>(() => {
+    if (selectedCategories === null) {
+      return null;
+    }
+    const valid = selectedCategories.filter((cat) =>
+      allCategories.includes(cat)
+    );
+    if (valid.length === 0 || valid.length >= allCategories.length) {
+      return null;
+    }
+    return valid;
+  }, [selectedCategories, allCategories]);
+
+  // フィード構成が変わって選択中カテゴリが無効になった場合は全選択へ正規化する
+  useEffect(() => {
+    if (selectedCategories === null) {
+      return;
+    }
+    if (effectiveSelectedCategories === null) {
+      setSelectedCategories(null);
+    } else if (effectiveSelectedCategories.length !== selectedCategories.length) {
+      setSelectedCategories(effectiveSelectedCategories);
+    }
+  }, [selectedCategories, effectiveSelectedCategories]);
+
+  const isCategoryNarrowed =
+    effectiveSelectedCategories !== null &&
+    effectiveSelectedCategories.length > 0 &&
+    effectiveSelectedCategories.length < allCategories.length;
+
+  const selectedCategoryBadge = useMemo(
+    () =>
+      isCategoryNarrowed && effectiveSelectedCategories
+        ? {
+            selected: effectiveSelectedCategories.length,
+            total: allCategories.length,
+          }
+        : undefined,
+    [isCategoryNarrowed, effectiveSelectedCategories, allCategories.length]
+  );
+
   const cachedIdSet = useMemo(
     () => new Set(cacheEntries.map((entry) => entry.articleId)),
     [cacheEntries]
@@ -125,8 +268,7 @@ export default function HomeScreen() {
 
   const isNonWifi = Boolean(networkState) && networkState?.type !== 'WIFI';
 
-  // Auto-enable downloaded-only filter on cellular/offline when cached articles exist,
-  // while respecting explicit user toggles until the network type actually changes.
+  // 携帯回線・オフライン時はキャッシュ済み記事があれば自動でダウンロード済みのみ表示をONにする
   useEffect(() => {
     const currentType = networkState?.type;
     if (!currentType) {
@@ -182,46 +324,48 @@ export default function HomeScreen() {
     [searchQuery]
   );
 
-  const { baseDisplayedArticles, filteredArticles, hiddenDuplicateCount } = useMemo(() => {
-    const filtered = articles.filter((article) => {
-      if (
-        downloadedOnly &&
-        !article.isPrefetched &&
-        !cachedIdSet.has(article.id)
-      ) {
-        return false;
-      }
-      if (normalizedSearchQuery) {
-        const haystack = `${article.title} ${article.siteName} ${article.category}`.toLowerCase();
-        if (!haystack.includes(normalizedSearchQuery)) {
+  const { baseDisplayedArticles, filteredArticles, hiddenDuplicateCount } =
+    useMemo(() => {
+      const filtered = articles.filter((article) => {
+        if (
+          downloadedOnly &&
+          !article.isPrefetched &&
+          !cachedIdSet.has(article.id)
+        ) {
           return false;
         }
-      }
-      return true;
-    });
+        if (normalizedSearchQuery) {
+          const haystack =
+            `${article.title} ${article.siteName} ${article.category}`.toLowerCase();
+          if (!haystack.includes(normalizedSearchQuery)) {
+            return false;
+          }
+        }
+        return true;
+      });
 
-    if (!hideDuplicates) {
+      if (!hideDuplicates) {
+        return {
+          baseDisplayedArticles: filtered,
+          filteredArticles: filtered,
+          hiddenDuplicateCount: 0,
+        };
+      }
+      const doneDedupe = perfSpan('Home.dedupe', `in=${filtered.length}`);
+      const deduped = dedupeArticles(filtered, { cachedIds: cachedIdSet });
+      doneDedupe(`out=${deduped.articles.length} hidden=${deduped.hiddenCount}`);
       return {
-        baseDisplayedArticles: filtered,
+        baseDisplayedArticles: deduped.articles,
         filteredArticles: filtered,
-        hiddenDuplicateCount: 0,
+        hiddenDuplicateCount: deduped.hiddenCount,
       };
-    }
-    const doneDedupe = perfSpan('Home.dedupe', `in=${filtered.length}`);
-    const deduped = dedupeArticles(filtered, { cachedIds: cachedIdSet });
-    doneDedupe(`out=${deduped.articles.length} hidden=${deduped.hiddenCount}`);
-    return {
-      baseDisplayedArticles: deduped.articles,
-      filteredArticles: filtered,
-      hiddenDuplicateCount: deduped.hiddenCount,
-    };
-  }, [
-    articles,
-    downloadedOnly,
-    hideDuplicates,
-    cachedIdSet,
-    normalizedSearchQuery,
-  ]);
+    }, [
+      articles,
+      downloadedOnly,
+      hideDuplicates,
+      cachedIdSet,
+      normalizedSearchQuery,
+    ]);
 
   const displayedArticles = useMemo(() => {
     if (!unreadOnly) {
@@ -245,6 +389,38 @@ export default function HomeScreen() {
     [sessionReadIds, sessionUnreadIds]
   );
 
+  // デフォルト状態から変更されている表示フィルター数（未読のみON / DL済みのみON / 重複除外OFF）
+  const nonDefaultFilterCount =
+    (unreadOnly ? 1 : 0) + (downloadedOnly ? 1 : 0) + (!hideDuplicates ? 1 : 0);
+
+  const activeSummaryLabels = useMemo(() => {
+    const labels: string[] = [];
+    if (unreadOnly) {
+      labels.push('未読のみ');
+    }
+    if (downloadedOnly) {
+      labels.push('DL済みのみ');
+    }
+    if (!hideDuplicates) {
+      labels.push('重複も表示');
+    }
+    if (isCategoryNarrowed && effectiveSelectedCategories) {
+      labels.push(
+        effectiveSelectedCategories.length === 1
+          ? `カテゴリ: ${effectiveSelectedCategories[0]}`
+          : `カテゴリ ${effectiveSelectedCategories.length}/${allCategories.length}`
+      );
+    }
+    return labels;
+  }, [
+    unreadOnly,
+    downloadedOnly,
+    hideDuplicates,
+    isCategoryNarrowed,
+    effectiveSelectedCategories,
+    allCategories.length,
+  ]);
+
   const handleToggleRead = useCallback(
     (article: Article) => {
       void toggleArticleRead(article.id, !article.isRead);
@@ -253,6 +429,7 @@ export default function HomeScreen() {
   );
 
   const handleMarkAllRead = useCallback(() => {
+    setIsActionSheetOpen(false);
     if (unreadDisplayedIds.length === 0) {
       return;
     }
@@ -288,11 +465,56 @@ export default function HomeScreen() {
     setHideDuplicates((prev) => !prev);
   }, []);
 
+  const handleResetDisplayFilters = useCallback(() => {
+    manualFilterOverrideRef.current = false;
+    setUnreadOnly(false);
+    setDownloadedOnly(false);
+    setHideDuplicates(true);
+  }, []);
+
+  const handleResetAllNarrowing = useCallback(() => {
+    manualFilterOverrideRef.current = false;
+    setUnreadOnly(false);
+    setDownloadedOnly(false);
+    setHideDuplicates(true);
+    setSelectedCategories(null);
+  }, []);
+
+  const handleStartWifiDownload = useCallback(() => {
+    setIsActionSheetOpen(false);
+    void syncAndPrefetchNow({
+      preferredPackId:
+        selectedPackId === ALL_PACKS_ID ? undefined : selectedPackId,
+      preferredCategory:
+        effectiveSelectedCategories?.length === 1
+          ? effectiveSelectedCategories[0]
+          : undefined,
+      preferredCategories: effectiveSelectedCategories ?? undefined,
+    });
+  }, [syncAndPrefetchNow, selectedPackId, effectiveSelectedCategories]);
+
+  const handleCancelWifiDownload = useCallback(() => {
+    setIsActionSheetOpen(false);
+    cancelSyncAndPrefetch();
+  }, [cancelSyncAndPrefetch]);
+
+  const handleSelectBatchSize = useCallback(
+    (count: number) => {
+      void setPrefetchBatchSize(count);
+    },
+    [setPrefetchBatchSize]
+  );
+
+  const selectedCategoriesKey = useMemo(
+    () => (effectiveSelectedCategories ? effectiveSelectedCategories.join('|') : '__ALL__'),
+    [effectiveSelectedCategories]
+  );
+
   useEffect(() => {
     setVisibleCount(HOME_PAGE_SIZE);
   }, [
     selectedPackId,
-    selectedCategory,
+    selectedCategoriesKey,
     downloadedOnly,
     unreadOnly,
     hideDuplicates,
@@ -317,10 +539,12 @@ export default function HomeScreen() {
         : prev
     );
   }, [displayedArticles.length]);
+
   const handleShowAllArticles = useCallback(() => {
     manualFilterOverrideRef.current = false;
     setDownloadedOnly(false);
     setUnreadOnly(false);
+    setSelectedCategories(null);
   }, []);
 
   const handlePullRefresh = useCallback(async () => {
@@ -332,15 +556,7 @@ export default function HomeScreen() {
     }
   }, [syncNow]);
 
-  const handleSelectBatchSize = useCallback(
-    async (count: number) => {
-      setIsCountPickerOpen(false);
-      await setPrefetchBatchSize(count);
-    },
-    [setPrefetchBatchSize]
-  );
-
-  // Keep selectedPackId valid once initial catalog data is ready.
+  // 初期カタログ読込後に選択中パックが存在しない場合は先頭パックへフォールバックする
   useEffect(() => {
     if (!isReady || availablePacks.length === 0) {
       return;
@@ -350,38 +566,9 @@ export default function HomeScreen() {
     );
     if (!stillExists) {
       setSelectedPackId(availablePacks[0].packId);
-      setSelectedCategory(ALL_CATEGORIES);
+      setSelectedCategories(null);
     }
   }, [isReady, availablePacks, selectedPackId]);
-
-  const categories = useMemo<string[]>(() => {
-    const seen = new Set<string>();
-    const list: string[] = [ALL_CATEGORIES];
-    const isAllPacks = selectedPackId === ALL_PACKS_ID;
-    for (const feed of resolvedFeeds) {
-      if (!feed.enabled || feed.muted) {
-        continue;
-      }
-      if (isAllPacks) {
-        if (!enabledPackIdSet.has(feed.packId)) {
-          continue;
-        }
-      } else if (feed.packId !== selectedPackId) {
-        continue;
-      }
-      if (feed.category && !seen.has(feed.category)) {
-        seen.add(feed.category);
-        list.push(feed.category);
-      }
-    }
-    return list;
-  }, [resolvedFeeds, selectedPackId, enabledPackIdSet]);
-
-  useEffect(() => {
-    if (!categories.includes(selectedCategory)) {
-      setSelectedCategory(ALL_CATEGORIES);
-    }
-  }, [categories, selectedCategory]);
 
   const loadRequestIdRef = React.useRef(0);
 
@@ -392,12 +579,11 @@ export default function HomeScreen() {
     const requestId = ++loadRequestIdRef.current;
     const doneLoad = perfSpan(
       'Home.loadArticles',
-      `pack=${selectedPackId} cat=${selectedCategory}`
+      `pack=${selectedPackId} cats=${selectedCategoriesKey}`
     );
     setIsLoadingArticles(true);
     try {
-      const categoryArg =
-        selectedCategory === ALL_CATEGORIES ? undefined : selectedCategory;
+      const categoryArg = effectiveSelectedCategories ?? undefined;
       const items =
         selectedPackId === ALL_PACKS_ID
           ? await listArticlesByPacksAndCategory(enabledPackIds, categoryArg)
@@ -415,7 +601,8 @@ export default function HomeScreen() {
     isReady,
     initError,
     selectedPackId,
-    selectedCategory,
+    selectedCategoriesKey,
+    effectiveSelectedCategories,
     enabledPackIds,
     listArticlesByPackAndCategory,
     listArticlesByPacksAndCategory,
@@ -428,7 +615,22 @@ export default function HomeScreen() {
   const handleSelectPack = useCallback((packId: string) => {
     perfLog('Home.tapPack', packId);
     setSelectedPackId(packId);
-    setSelectedCategory(ALL_CATEGORIES);
+    setSelectedCategories(null);
+  }, []);
+
+  const handleOpenCategories = useCallback(
+    (_packId: string) => {
+      if (allCategories.length <= 1) {
+        return;
+      }
+      setIsCategorySheetOpen(true);
+    },
+    [allCategories.length]
+  );
+
+  const handleApplyCategories = useCallback((next: string[] | null) => {
+    setSelectedCategories(next);
+    setIsCategorySheetOpen(false);
   }, []);
 
   const openArticle = useOpenArticle();
@@ -453,6 +655,102 @@ export default function HomeScreen() {
       void muteSite(article.siteId, isCustom);
     },
     [muteSite]
+  );
+
+  const renderHeaderRight = useCallback(
+    () => (
+      <View style={styles.headerActions}>
+        <Pressable
+          testID="home-filter-menu-button"
+          accessibilityRole="button"
+          accessibilityLabel={
+            nonDefaultFilterCount > 0
+              ? `表示フィルター（${nonDefaultFilterCount}件変更中）`
+              : '表示フィルター'
+          }
+          onPress={() => setIsFilterSheetOpen(true)}
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.headerFilterBtn,
+            nonDefaultFilterCount > 0
+              ? {
+                  backgroundColor: colors.accentSoft,
+                  borderColor: colors.accent,
+                }
+              : {
+                  backgroundColor: colors.surfaceSecondary,
+                  borderColor: colors.border,
+                },
+            pressed && styles.headerBtnPressed,
+          ]}
+        >
+          <SymbolView
+            name={{
+              ios: 'line.3.horizontal.decrease',
+              android: 'filter_list',
+              web: 'filter_list',
+            }}
+            tintColor={
+              nonDefaultFilterCount > 0 ? colors.accentText : colors.text
+            }
+            size={15}
+          />
+          <Text
+            style={[
+              styles.headerFilterLabel,
+              {
+                color:
+                  nonDefaultFilterCount > 0 ? colors.accentText : colors.text,
+              },
+            ]}
+          >
+            絞込
+          </Text>
+          {nonDefaultFilterCount > 0 ? (
+            <View
+              testID="home-filter-active-badge"
+              style={[styles.headerBadge, { backgroundColor: colors.accent }]}
+            >
+              <Text style={styles.headerBadgeText}>
+                {nonDefaultFilterCount}
+              </Text>
+            </View>
+          ) : null}
+        </Pressable>
+
+        <Pressable
+          testID="home-action-menu-button"
+          accessibilityRole="button"
+          accessibilityLabel="アクションメニュー"
+          onPress={() => setIsActionSheetOpen(true)}
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.headerActionBtn,
+            {
+              backgroundColor: colors.surfaceSecondary,
+              borderColor: colors.border,
+            },
+            pressed && styles.headerBtnPressed,
+          ]}
+        >
+          <SymbolView
+            name={{
+              ios: 'ellipsis',
+              android: 'more_horiz',
+              web: 'more_horiz',
+            }}
+            tintColor={colors.text}
+            size={17}
+            fallback={
+              <Text style={[styles.headerMoreFallback, { color: colors.text }]}>
+                ⋯
+              </Text>
+            }
+          />
+        </Pressable>
+      </View>
+    ),
+    [colors, nonDefaultFilterCount]
   );
 
   const renderEmpty = () => {
@@ -518,6 +816,27 @@ export default function HomeScreen() {
       );
     }
 
+    if (isCategoryNarrowed && articles.length === 0) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyTitle, { color: colors.text }]}>
+            選択中のカテゴリに記事がありません
+          </Text>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+            カテゴリの選択を変更するか、すべて表示に戻してください。
+          </Text>
+          <Pressable
+            testID="home-show-all-articles-button"
+            accessibilityRole="button"
+            onPress={handleShowAllArticles}
+            style={[styles.refreshBtn, { backgroundColor: colors.accent }]}
+          >
+            <Text style={styles.refreshBtnText}>すべて表示に戻す</Text>
+          </Pressable>
+        </View>
+      );
+    }
+
     if (
       (downloadedOnly || unreadOnly) &&
       articles.length > 0 &&
@@ -534,7 +853,7 @@ export default function HomeScreen() {
           ? 'すべての記事を読み終えました。すべて表示に戻すと既読記事も確認できます。'
           : downloadedOnly && unreadOnly
             ? '未読かつダウンロード済みの記事がありません。フィルターを解除して確認できます。'
-            : 'Wi-Fi接続時に「Wi-Fiダウンロード」を実行するか、すべての記事を表示してください。';
+            : 'Wi-Fi接続時に右上のアクションメニューから「Wi-Fi DL」を実行するか、すべての記事を表示してください。';
       return (
         <View style={styles.emptyContainer}>
           <Text style={[styles.emptyTitle, { color: colors.text }]}>
@@ -579,149 +898,40 @@ export default function HomeScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      <Tabs.Screen
+        options={{
+          headerRight: renderHeaderRight,
+        }}
+      />
+
       <PackSwitcher
         packs={availablePacks}
         selectedPackId={selectedPackId}
+        selectedCategoryBadge={selectedCategoryBadge}
         onSelectPack={handleSelectPack}
-      />
-      <CategoryBar
-        categories={categories}
-        selectedCategory={selectedCategory}
-        onSelectCategory={setSelectedCategory}
+        onOpenCategories={handleOpenCategories}
       />
 
-      <View
-        style={[
-          styles.prefetchBar,
-          { backgroundColor: colors.surface, borderBottomColor: colors.border },
-        ]}
-      >
-        <ScrollView
-          horizontal
-          showsHorizontalScrollIndicator={false}
-          style={styles.filterChipsScroll}
-          contentContainerStyle={styles.filterChipsRow}
+      {isSyncing || isPrefetching ? (
+        <View
+          testID="home-sync-progress-banner"
+          style={[
+            styles.progressBanner,
+            {
+              backgroundColor: colors.surface,
+              borderBottomColor: colors.border,
+            },
+          ]}
         >
-          <Pressable
-            testID="home-unread-filter-button"
-            accessibilityRole="button"
-            accessibilityState={{ selected: unreadOnly }}
-            onPress={handleToggleUnreadOnly}
-            style={[
-              styles.filterChip,
-              {
-                backgroundColor: unreadOnly
-                  ? colors.accentSoft
-                  : colors.surfaceSecondary,
-                borderColor: unreadOnly ? colors.accent : colors.border,
-              },
-            ]}
-          >
+          <View style={styles.progressBannerLeft}>
+            <ActivityIndicator size="small" color={colors.accent} />
             <Text
               numberOfLines={1}
-              style={[
-                styles.filterChipText,
-                {
-                  color: unreadOnly ? colors.accentText : colors.textSecondary,
-                },
-              ]}
+              style={[styles.progressBannerText, { color: colors.text }]}
             >
-              {unreadOnly
-                ? `✓ 未読のみ (${unreadInTabCount})`
-                : `未読のみ (${unreadInTabCount})`}
+              {isSyncing ? '最新記事を取得中…' : 'Wi-Fi ダウンロード中…'}
             </Text>
-          </Pressable>
-          <Pressable
-            testID="home-dedupe-filter-button"
-            accessibilityRole="button"
-            accessibilityState={{ selected: hideDuplicates }}
-            onPress={handleToggleHideDuplicates}
-            style={[
-              styles.filterChip,
-              {
-                backgroundColor: hideDuplicates
-                  ? colors.accentSoft
-                  : colors.surfaceSecondary,
-                borderColor: hideDuplicates ? colors.accent : colors.border,
-              },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              style={[
-                styles.filterChipText,
-                {
-                  color: hideDuplicates
-                    ? colors.accentText
-                    : colors.textSecondary,
-                },
-              ]}
-            >
-              {hideDuplicates
-                ? hiddenDuplicateCount > 0
-                  ? `✓ 重複除外 (-${hiddenDuplicateCount})`
-                  : '✓ 重複除外'
-                : '重複除外'}
-            </Text>
-          </Pressable>
-          <Pressable
-            testID="home-downloaded-filter-button"
-            accessibilityRole="button"
-            accessibilityState={{ selected: downloadedOnly }}
-            onPress={handleToggleDownloadedOnly}
-            style={[
-              styles.filterChip,
-              {
-                backgroundColor: downloadedOnly
-                  ? colors.badgeSuccessBg
-                  : colors.surfaceSecondary,
-                borderColor: downloadedOnly
-                  ? colors.badgeSuccessText
-                  : colors.border,
-              },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              ellipsizeMode="tail"
-              style={[
-                styles.filterChipText,
-                {
-                  color: downloadedOnly
-                    ? colors.badgeSuccessText
-                    : colors.textSecondary,
-                },
-              ]}
-            >
-              {downloadedOnly
-                ? `✓ ダウンロード済みのみ (${downloadedInTabCount})`
-                : `ダウンロード済みのみ (${downloadedInTabCount})`}
-            </Text>
-          </Pressable>
-          <Pressable
-            testID="home-mark-all-read-button"
-            accessibilityRole="button"
-            accessibilityState={{ disabled: unreadDisplayedIds.length === 0 }}
-            disabled={unreadDisplayedIds.length === 0}
-            onPress={handleMarkAllRead}
-            style={[
-              styles.filterChip,
-              {
-                backgroundColor: colors.surfaceSecondary,
-                borderColor: colors.border,
-                opacity: unreadDisplayedIds.length === 0 ? 0.45 : 1,
-              },
-            ]}
-          >
-            <Text
-              numberOfLines={1}
-              style={[styles.filterChipText, { color: colors.textSecondary }]}
-            >
-              ✓ すべて既読
-            </Text>
-          </Pressable>
-        </ScrollView>
-        {isSyncing || isPrefetching ? (
+          </View>
           <Pressable
             testID="home-prefetch-cancel-button"
             accessibilityRole="button"
@@ -739,56 +949,15 @@ export default function HomeScreen() {
               pressed && styles.cancelActiveBtnPressed,
             ]}
           >
-            <ActivityIndicator size="small" color={colors.danger} />
             <Text
               numberOfLines={1}
               style={[styles.cancelActiveBtnText, { color: colors.danger }]}
             >
-              {isSyncing ? '取得中… ✕' : 'DL中… ✕'}
+              キャンセル ✕
             </Text>
           </Pressable>
-        ) : (
-          <View
-            style={[
-              styles.splitBtnGroup,
-              { backgroundColor: colors.accent },
-            ]}
-          >
-            <Pressable
-              testID="home-prefetch-button"
-              accessibilityRole="button"
-              onPress={() =>
-                void syncAndPrefetchNow({
-                  preferredPackId:
-                    selectedPackId === ALL_PACKS_ID
-                      ? undefined
-                      : selectedPackId,
-                  preferredCategory:
-                    selectedCategory === ALL_CATEGORIES
-                      ? undefined
-                      : selectedCategory,
-                })
-              }
-              style={styles.splitMainBtn}
-            >
-              <Text numberOfLines={1} style={styles.prefetchBtnText}>
-                {`Wi-Fi DL (${prefetchBatchSize}件)`}
-              </Text>
-            </Pressable>
-            <View style={styles.splitDivider} />
-            <Pressable
-              testID="home-prefetch-count-picker-button"
-              accessibilityRole="button"
-              accessibilityLabel="Wi-Fiダウンロード件数を変更"
-              hitSlop={{ top: 8, bottom: 8, right: 8, left: 2 }}
-              onPress={() => setIsCountPickerOpen(true)}
-              style={styles.splitChevronBtn}
-            >
-              <Text style={styles.splitChevronText}>▾</Text>
-            </Pressable>
-          </View>
-        )}
-      </View>
+        </View>
+      ) : null}
 
       <View
         style={[
@@ -832,6 +1001,46 @@ export default function HomeScreen() {
           ) : null}
         </View>
       </View>
+
+      {activeSummaryLabels.length > 0 ? (
+        <View
+          testID="home-active-filter-summary"
+          style={[
+            styles.summaryBar,
+            {
+              backgroundColor: colors.surface,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={1}
+            ellipsizeMode="tail"
+            style={[styles.summaryBarText, { color: colors.accentText }]}
+          >
+            {`絞り込み中：${activeSummaryLabels.join(' · ')}`}
+          </Text>
+          <Pressable
+            testID="home-active-filter-reset"
+            accessibilityRole="button"
+            onPress={handleResetAllNarrowing}
+            hitSlop={6}
+            style={[
+              styles.summaryResetBtn,
+              {
+                backgroundColor: colors.surfaceSecondary,
+                borderColor: colors.border,
+              },
+            ]}
+          >
+            <Text
+              style={[styles.summaryResetText, { color: colors.textSecondary }]}
+            >
+              リセット
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       {isNonWifi && downloadedOnly ? (
         <View
@@ -939,114 +1148,45 @@ export default function HomeScreen() {
         ListEmptyComponent={renderEmpty}
       />
 
-      <Modal
-        visible={isCountPickerOpen}
-        transparent
-        animationType="slide"
-        onRequestClose={() => setIsCountPickerOpen(false)}
-      >
-        <View style={styles.sheetOverlay}>
-          <Pressable
-            testID="home-prefetch-count-backdrop"
-            style={styles.sheetBackdrop}
-            onPress={() => setIsCountPickerOpen(false)}
-          />
-          <View
-            testID="home-prefetch-count-sheet"
-            style={[
-              styles.sheetContainer,
-              { backgroundColor: colors.surface, borderColor: colors.border },
-            ]}
-          >
-            <View
-              style={[styles.sheetHandle, { backgroundColor: colors.border }]}
-            />
-            <Text style={[styles.sheetTitle, { color: colors.text }]}>
-              Wi-Fiダウンロード件数
-            </Text>
-            <Text
-              style={[styles.sheetSubtitle, { color: colors.textSecondary }]}
-            >
-              外出時間や余裕に合わせて件数を切り替えられます
-            </Text>
+      <DisplayFilterSheet
+        visible={isFilterSheetOpen}
+        unreadOnly={unreadOnly}
+        hideDuplicates={hideDuplicates}
+        downloadedOnly={downloadedOnly}
+        unreadInTabCount={unreadInTabCount}
+        hiddenDuplicateCount={hiddenDuplicateCount}
+        downloadedInTabCount={downloadedInTabCount}
+        hasNonDefaultFilter={nonDefaultFilterCount > 0}
+        onToggleUnreadOnly={handleToggleUnreadOnly}
+        onToggleHideDuplicates={handleToggleHideDuplicates}
+        onToggleDownloadedOnly={handleToggleDownloadedOnly}
+        onResetFilters={handleResetDisplayFilters}
+        onClose={() => setIsFilterSheetOpen(false)}
+      />
 
-            <View
-              style={[
-                styles.sheetOptions,
-                { borderColor: colors.border, backgroundColor: colors.background },
-              ]}
-            >
-              {PREFETCH_BATCH_SIZE_OPTIONS.map((count, index) => {
-                const selected = count === prefetchBatchSize;
-                return (
-                  <Pressable
-                    key={count}
-                    testID={`home-prefetch-count-option-${count}`}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected }}
-                    onPress={() => void handleSelectBatchSize(count)}
-                    style={[
-                      styles.sheetOptionRow,
-                      index > 0 && {
-                        borderTopWidth: StyleSheet.hairlineWidth,
-                        borderTopColor: colors.border,
-                      },
-                      selected && { backgroundColor: colors.accentSoft },
-                    ]}
-                  >
-                    <View style={styles.sheetOptionTextCol}>
-                      <Text
-                        style={[
-                          styles.sheetOptionTitle,
-                          { color: selected ? colors.accentText : colors.text },
-                        ]}
-                      >
-                        {count}件
-                      </Text>
-                      <Text
-                        style={[
-                          styles.sheetOptionDesc,
-                          {
-                            color: selected
-                              ? colors.accentText
-                              : colors.textSecondary,
-                          },
-                        ]}
-                      >
-                        {PREFETCH_BATCH_DESCRIPTIONS[count] ?? ''}
-                      </Text>
-                    </View>
-                    {selected ? (
-                      <Text
-                        style={[
-                          styles.sheetCheck,
-                          { color: colors.accentText },
-                        ]}
-                      >
-                        ✓
-                      </Text>
-                    ) : null}
-                  </Pressable>
-                );
-              })}
-            </View>
+      <HomeActionSheet
+        visible={isActionSheetOpen}
+        packName={selectedPackName}
+        isSyncing={isSyncing}
+        isPrefetching={isPrefetching}
+        prefetchBatchSize={prefetchBatchSize}
+        unreadCount={unreadDisplayedIds.length}
+        onStartWifiDownload={handleStartWifiDownload}
+        onCancelWifiDownload={handleCancelWifiDownload}
+        onSelectBatchSize={handleSelectBatchSize}
+        onMarkAllRead={handleMarkAllRead}
+        onClose={() => setIsActionSheetOpen(false)}
+      />
 
-            <Pressable
-              testID="home-prefetch-count-cancel"
-              accessibilityRole="button"
-              onPress={() => setIsCountPickerOpen(false)}
-              style={[
-                styles.sheetCancelBtn,
-                { backgroundColor: colors.surfaceSecondary },
-              ]}
-            >
-              <Text style={[styles.sheetCancelText, { color: colors.text }]}>
-                キャンセル
-              </Text>
-            </Pressable>
-          </View>
-        </View>
-      </Modal>
+      <CategoryPickerSheet
+        visible={isCategorySheetOpen}
+        packName={selectedPackName}
+        sections={categorySections}
+        showSectionHeaders={selectedPackId === ALL_PACKS_ID}
+        selectedCategories={effectiveSelectedCategories}
+        onApply={handleApplyCategories}
+        onClose={() => setIsCategorySheetOpen(false)}
+      />
     </View>
   );
 }
@@ -1055,81 +1195,80 @@ const styles = StyleSheet.create({
   container: {
     flex: 1,
   },
-  prefetchBar: {
+  headerActions: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginRight: 10,
+  },
+  headerFilterBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    height: 32,
+    paddingHorizontal: 10,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  headerFilterLabel: {
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  headerBadge: {
+    minWidth: 16,
+    height: 16,
+    borderRadius: 8,
+    paddingHorizontal: 4,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerBadgeText: {
+    color: '#FFFFFF',
+    fontSize: 10,
+    fontWeight: '800',
+  },
+  headerActionBtn: {
+    width: 32,
+    height: 32,
+    borderRadius: 16,
+    borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerMoreFallback: {
+    fontSize: 16,
+    fontWeight: '700',
+    lineHeight: 18,
+  },
+  headerBtnPressed: {
+    opacity: 0.72,
+  },
+  progressBanner: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
     gap: 8,
-    paddingHorizontal: 12,
-    paddingVertical: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 7,
     borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  filterChipsScroll: {
+  progressBannerLeft: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
     flex: 1,
     minWidth: 0,
   },
-  filterChipsRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 6,
-    paddingRight: 4,
-  },
-  filterChip: {
-    flexShrink: 0,
-    paddingHorizontal: 10,
-    paddingVertical: 6,
-    borderRadius: 999,
-    borderWidth: StyleSheet.hairlineWidth,
-  },
-  filterChipText: {
+  progressBannerText: {
     fontSize: 12,
     fontWeight: '600',
-  },
-  splitBtnGroup: {
-    flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    minHeight: 36,
-    borderRadius: 9,
-    overflow: 'hidden',
-  },
-  splitMainBtn: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 5,
-    paddingLeft: 11,
-    paddingRight: 9,
-    paddingVertical: 8,
-  },
-  splitDivider: {
-    width: StyleSheet.hairlineWidth,
-    alignSelf: 'stretch',
-    marginVertical: 6,
-    backgroundColor: 'rgba(255, 255, 255, 0.4)',
-  },
-  splitChevronBtn: {
-    minWidth: 42,
-    paddingHorizontal: 14,
-    paddingVertical: 8,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  splitChevronText: {
-    color: '#FFFFFF',
-    fontSize: 15,
-    fontWeight: '700',
+    flexShrink: 1,
   },
   cancelActiveBtn: {
     flexShrink: 0,
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-    minHeight: 36,
-    paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 9,
+    paddingHorizontal: 10,
+    paddingVertical: 5,
+    borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
   },
   cancelActiveBtnPressed: {
@@ -1137,11 +1276,6 @@ const styles = StyleSheet.create({
     transform: [{ scale: 0.96 }],
   },
   cancelActiveBtnText: {
-    fontSize: 12,
-    fontWeight: '700',
-  },
-  prefetchBtnText: {
-    color: '#FFFFFF',
     fontSize: 12,
     fontWeight: '700',
   },
@@ -1171,83 +1305,29 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
   },
-  sheetOverlay: {
-    flex: 1,
-    justifyContent: 'flex-end',
-  },
-  sheetBackdrop: {
-    position: 'absolute',
-    top: 0,
-    right: 0,
-    bottom: 0,
-    left: 0,
-    backgroundColor: 'rgba(0, 0, 0, 0.45)',
-  },
-  sheetContainer: {
-    borderTopLeftRadius: 20,
-    borderTopRightRadius: 20,
-    borderTopWidth: StyleSheet.hairlineWidth,
-    paddingHorizontal: 18,
-    paddingTop: 10,
-    paddingBottom: 32,
-  },
-  sheetHandle: {
-    width: 36,
-    height: 4,
-    borderRadius: 999,
-    alignSelf: 'center',
-    marginBottom: 14,
-  },
-  sheetTitle: {
-    fontSize: 16,
-    fontWeight: '700',
-    textAlign: 'center',
-  },
-  sheetSubtitle: {
-    fontSize: 12,
-    textAlign: 'center',
-    marginTop: 4,
-    marginBottom: 14,
-  },
-  sheetOptions: {
-    borderRadius: 14,
-    borderWidth: StyleSheet.hairlineWidth,
-    overflow: 'hidden',
-  },
-  sheetOptionRow: {
+  summaryBar: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'space-between',
-    paddingHorizontal: 16,
-    paddingVertical: 13,
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 6,
+    borderBottomWidth: StyleSheet.hairlineWidth,
   },
-  sheetOptionTextCol: {
-    flexDirection: 'row',
-    alignItems: 'baseline',
-    gap: 10,
-  },
-  sheetOptionTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-  },
-  sheetOptionDesc: {
+  summaryBarText: {
+    flex: 1,
     fontSize: 12,
-    fontWeight: '500',
-  },
-  sheetCheck: {
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  sheetCancelBtn: {
-    marginTop: 12,
-    borderRadius: 12,
-    paddingVertical: 13,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  sheetCancelText: {
-    fontSize: 15,
     fontWeight: '600',
+  },
+  summaryResetBtn: {
+    paddingHorizontal: 9,
+    paddingVertical: 3,
+    borderRadius: 999,
+    borderWidth: StyleSheet.hairlineWidth,
+  },
+  summaryResetText: {
+    fontSize: 11,
+    fontWeight: '700',
   },
   noticeBanner: {
     paddingHorizontal: 12,

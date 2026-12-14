@@ -84,6 +84,7 @@ export interface PrefetchServiceDeps {
   timeoutMs?: number;
   preferredPackId?: string;
   preferredCategory?: string;
+  preferredCategories?: readonly string[];
   signal?: AbortSignal;
 }
 
@@ -778,6 +779,7 @@ export async function runWifiPrefetchAndPurge(
     {
       preferredPackId: deps.preferredPackId,
       preferredCategory: deps.preferredCategory,
+      preferredCategories: deps.preferredCategories,
     }
   );
 

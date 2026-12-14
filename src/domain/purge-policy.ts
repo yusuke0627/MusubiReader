@@ -77,6 +77,7 @@ function compareArticlesNewestFirst(a: Article, b: Article): number {
 export interface PrefetchCandidateOptions {
   preferredPackId?: string;
   preferredCategory?: string;
+  preferredCategories?: readonly string[];
 }
 
 /**
@@ -101,7 +102,17 @@ export function selectPrefetchCandidates(
   }
 
   const preferredPackId = options?.preferredPackId;
-  const preferredCategory = options?.preferredCategory;
+  const preferredCategorySet = new Set<string>();
+  if (options?.preferredCategory) {
+    preferredCategorySet.add(options.preferredCategory);
+  }
+  if (options?.preferredCategories) {
+    for (const cat of options.preferredCategories) {
+      if (cat) {
+        preferredCategorySet.add(cat);
+      }
+    }
+  }
 
   const seenIds = new Set<string>();
   const preferredCategoryTier: Article[] = [];
@@ -121,11 +132,20 @@ export function selectPrefetchCandidates(
     seenIds.add(article.id);
 
     if (preferredPackId && article.packId === preferredPackId) {
-      if (preferredCategory && article.category === preferredCategory) {
+      if (
+        preferredCategorySet.size > 0 &&
+        preferredCategorySet.has(article.category)
+      ) {
         preferredCategoryTier.push(article);
       } else {
         preferredPackTier.push(article);
       }
+    } else if (
+      !preferredPackId &&
+      preferredCategorySet.size > 0 &&
+      preferredCategorySet.has(article.category)
+    ) {
+      preferredCategoryTier.push(article);
     } else if (matchedArticleIds.has(article.id)) {
       matchedTier.push(article);
     } else if (topCategories.has(article.category)) {
