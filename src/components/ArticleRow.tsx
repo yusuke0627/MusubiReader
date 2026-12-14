@@ -238,20 +238,6 @@ export const ArticleRow = React.memo(function ArticleRow({
                 </Text>
               </View>
             ) : null}
-            {article.isSaved ? (
-              <View
-                style={[
-                  styles.badge,
-                  { backgroundColor: colors.badgeSavedBg },
-                ]}
-              >
-                <Text
-                  style={[styles.badgeText, { color: colors.badgeSavedText }]}
-                >
-                  ブックマーク
-                </Text>
-              </View>
-            ) : null}
           </View>
         </View>
 
