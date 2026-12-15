@@ -1,4 +1,5 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import { useScrollToTop } from 'expo-router';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   FlatList,
   Pressable,
@@ -37,6 +38,9 @@ export default function PickupScreen() {
     toggleSaved,
     muteSite,
   } = useAppData();
+
+  const listRef = useRef<FlatList<PickupDisplayItem>>(null);
+  useScrollToTop(listRef);
 
   const [keywordDraft, setKeywordDraft] = useState('');
   const [items, setItems] = useState<PickupDisplayItem[]>([]);
@@ -189,6 +193,8 @@ export default function PickupScreen() {
       {renderKeywordsHeader()}
 
       <FlatList
+        ref={listRef}
+        testID="pickup-article-list"
         data={items}
         extraData={{ sessionReadIds, sessionUnreadIds }}
         keyExtractor={(item) => item.article.id}

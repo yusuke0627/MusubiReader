@@ -1,5 +1,5 @@
-import { type Href, useRouter } from 'expo-router';
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { type Href, useRouter, useScrollToTop } from 'expo-router';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Linking,
   Pressable,
@@ -35,6 +35,8 @@ function formatBytes(bytes: number): string {
 export default function SourcesScreen() {
   const router = useRouter();
   const colors = useThemeColors();
+  const scrollRef = useRef<React.ComponentRef<typeof ScrollView>>(null);
+  useScrollToTop(scrollRef);
   const {
     catalog,
     packSettings,
@@ -154,6 +156,8 @@ export default function SourcesScreen() {
 
   return (
     <ScrollView
+      ref={scrollRef}
+      testID="sources-scroll-view"
       style={[styles.container, { backgroundColor: colors.background }]}
       contentContainerStyle={styles.content}
     >

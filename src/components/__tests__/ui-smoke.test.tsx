@@ -22,12 +22,14 @@ import { PackSwitcher } from '../PackSwitcher';
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockPush = jest.fn();
+const mockUseScrollToTop = jest.fn();
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({
     push: mockPush,
     back: jest.fn(),
   }),
+  useScrollToTop: (...args: unknown[]) => mockUseScrollToTop(...args),
   Tabs: Object.assign(
     ({ children }: { children?: React.ReactNode }) => children ?? null,
     {
@@ -2632,6 +2634,74 @@ describe('MusubiReader UI smoke tests', () => {
       root.unmount();
     });
     await flushEffects();
+    close();
+  });
+
+  test('All four tab screens register their scrollable ref with useScrollToTop', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+    await catalogRepo.getEffectiveCatalog();
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 0,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const screens = [
+      { name: 'Home', element: <HomeScreen /> },
+      { name: 'Pickup', element: <PickupScreen /> },
+      { name: 'Bookmarks', element: <BookmarksScreen /> },
+      { name: 'Sources', element: <SourcesScreen /> },
+    ];
+
+    for (const screen of screens) {
+      mockUseScrollToTop.mockClear();
+      const root = createRoot();
+      await act(async () => {
+        root.render(
+          <AppDataProvider runtime={runtime}>{screen.element}</AppDataProvider>
+        );
+      });
+      await flushEffects();
+
+      expect(mockUseScrollToTop).toHaveBeenCalled();
+      const passedRef = mockUseScrollToTop.mock.calls[0]?.[0] as
+        | { current: Record<string, unknown> | null }
+        | undefined;
+      expect(passedRef).toBeDefined();
+      expect(passedRef?.current).not.toBeNull();
+      const hasScrollMethod =
+        typeof passedRef?.current?.scrollToOffset === 'function' ||
+        typeof passedRef?.current?.scrollTo === 'function';
+      expect(hasScrollMethod).toBe(true);
+
+      await act(async () => {
+        root.unmount();
+      });
+      await flushEffects();
+    }
+
     close();
   });
 });

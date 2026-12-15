@@ -1,4 +1,4 @@
-import { Tabs } from 'expo-router';
+import { Tabs, useScrollToTop } from 'expo-router';
 import { SymbolView } from 'expo-symbols';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -162,6 +162,8 @@ export default function HomeScreen() {
   const [hideDuplicates, setHideDuplicates] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleCount, setVisibleCount] = useState<number>(HOME_PAGE_SIZE);
+  const listRef = useRef<FlatList<Article>>(null);
+  useScrollToTop(listRef);
   const manualFilterOverrideRef = useRef<boolean | null>(null);
   const lastNetworkTypeRef = useRef<string | undefined>(undefined);
 
@@ -1080,6 +1082,7 @@ export default function HomeScreen() {
       ) : null}
 
       <FlatList
+        ref={listRef}
         testID="home-article-list"
         data={visibleArticles}
         extraData={readExtraData}
