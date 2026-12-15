@@ -1,3 +1,4 @@
+import { useScrollToTop } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   FlatList,
@@ -33,6 +34,9 @@ export default function BookmarksScreen() {
     deleteBookmarkFolder,
     setArticleBookmarkFolder,
   } = useAppData();
+
+  const listRef = useRef<FlatList<Article>>(null);
+  useScrollToTop(listRef);
 
   const [bookmarks, setBookmarks] = useState<Article[]>([]);
   const [query, setQuery] = useState('');
@@ -410,6 +414,8 @@ export default function BookmarksScreen() {
       </View>
 
       <FlatList
+        ref={listRef}
+        testID="bookmarks-article-list"
         data={filteredBookmarks}
         keyExtractor={(item) => item.id}
         contentContainerStyle={
