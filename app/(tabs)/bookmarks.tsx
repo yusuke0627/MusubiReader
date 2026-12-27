@@ -1,6 +1,8 @@
 import { useScrollToTop } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
+  Alert,
   FlatList,
   Modal,
   Pressable,
@@ -39,6 +41,7 @@ export default function BookmarksScreen() {
   useScrollToTop(listRef);
 
   const [bookmarks, setBookmarks] = useState<Article[]>([]);
+  const [isLoadingBookmarks, setIsLoadingBookmarks] = useState(false);
   const [query, setQuery] = useState('');
   const [selectedFolderFilter, setSelectedFolderFilter] =
     useState<string>(FOLDER_FILTER_ALL);
@@ -70,9 +73,16 @@ export default function BookmarksScreen() {
       return;
     }
     const requestId = ++loadRequestIdRef.current;
-    const saved = await listSavedArticles();
-    if (loadRequestIdRef.current === requestId) {
-      setBookmarks(saved);
+    setIsLoadingBookmarks(true);
+    try {
+      const saved = await listSavedArticles();
+      if (loadRequestIdRef.current === requestId) {
+        setBookmarks(saved);
+      }
+    } finally {
+      if (loadRequestIdRef.current === requestId) {
+        setIsLoadingBookmarks(false);
+      }
     }
   }, [isReady, initError, listSavedArticles]);
 
@@ -196,26 +206,64 @@ export default function BookmarksScreen() {
   );
 
   const handleDeleteFolder = useCallback(
-    async (folderId: string) => {
-      await deleteBookmarkFolder(folderId);
+    (folderId: string) => {
+      const folder = bookmarkFolders.find((item) => item.id === folderId);
+      Alert.alert(
+        'フォルダを削除',
+        `「${folder?.name ?? 'フォルダ'}」を削除しますか？中の記事は未分類に移ります。`,
+        [
+          { text: 'キャンセル', style: 'cancel' },
+          {
+            text: '削除',
+            style: 'destructive',
+            onPress: () => {
+              void deleteBookmarkFolder(folderId);
+            },
+          },
+        ]
+      );
     },
-    [deleteBookmarkFolder]
+    [bookmarkFolders, deleteBookmarkFolder]
   );
 
-  const renderEmpty = () => (
-    <View style={styles.emptyContainer}>
-      <Text style={[styles.emptyTitle, { color: colors.text }]}>
-        {bookmarks.length === 0
-          ? 'ブックマークした記事はまだありません'
-          : '条件に一致するブックマークがありません'}
-      </Text>
-      <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-        {bookmarks.length === 0
-          ? '記事一覧や記事画面の「ブックマーク」ボタンからワンタップで保存できます。ブックマークした記事は自動パージから保護されます。'
-          : 'フォルダや検索ワードを変更してみてください。'}
-      </Text>
-    </View>
-  );
+  const renderEmpty = () => {
+    if (initError) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyTitle, { color: colors.danger }]}>
+            データの読み込みに失敗しました
+          </Text>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+            {initError}
+          </Text>
+        </View>
+      );
+    }
+    if (!isReady || isLoadingBookmarks) {
+      return (
+        <View style={styles.emptyContainer}>
+          <ActivityIndicator color={colors.accent} />
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+            ブックマークを読み込み中です…
+          </Text>
+        </View>
+      );
+    }
+    return (
+      <View style={styles.emptyContainer}>
+        <Text style={[styles.emptyTitle, { color: colors.text }]}>
+          {bookmarks.length === 0
+            ? 'ブックマークした記事はまだありません'
+            : '条件に一致するブックマークがありません'}
+        </Text>
+        <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+          {bookmarks.length === 0
+            ? '記事一覧や記事画面の「ブックマーク」ボタンからワンタップで保存できます。ブックマークした記事は自動パージから保護されます。'
+            : 'フォルダや検索ワードを変更してみてください。'}
+        </Text>
+      </View>
+    );
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -373,7 +421,7 @@ export default function BookmarksScreen() {
                     testID={`bookmark-folder-delete-${folder.id}`}
                     accessibilityRole="button"
                     accessibilityLabel={`${folder.name}フォルダを削除`}
-                    onPress={() => void handleDeleteFolder(folder.id)}
+                    onPress={() => handleDeleteFolder(folder.id)}
                     style={[
                       styles.folderDeleteBtn,
                       { backgroundColor: colors.dangerSoft },
@@ -755,9 +803,9 @@ const styles = StyleSheet.create({
     fontWeight: '700',
   },
   folderDeleteBtn: {
-    width: 24,
-    height: 24,
-    borderRadius: 12,
+    width: 44,
+    height: 44,
+    borderRadius: 22,
     alignItems: 'center',
     justifyContent: 'center',
   },

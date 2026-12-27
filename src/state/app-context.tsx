@@ -24,6 +24,7 @@ import {
   isSafeCssSelector,
   normalizeAdBlockDomain,
 } from '../domain/adblock-rules';
+import { isInterestKeywordLongEnough } from '../domain/curation';
 import type { PrefetchCandidateOptions } from '../domain/purge-policy';
 import type {
   Article,
@@ -122,8 +123,10 @@ export interface AppDataContextValue {
   networkState: NetworkStateLike | null;
   isSyncing: boolean;
   lastSyncResult: SyncAllFeedsResult | null;
+  lastSyncError: string | null;
   isPrefetching: boolean;
   lastPrefetchResult: WifiPrefetchAndPurgeResult | null;
+  lastPrefetchError: string | null;
   prefetchBatchSize: number;
   totalBlockedAds: number;
   readerFontSize: number;
@@ -132,6 +135,7 @@ export interface AppDataContextValue {
   autoScrollEnabled: boolean;
   autoScrollSpeedIndex: number;
   webViewDarkMode: WebViewDarkModePreference;
+  contentNoticeAcknowledged: boolean;
   dataVersion: number;
   sessionReadIds: ReadonlySet<string>;
   sessionUnreadIds: ReadonlySet<string>;
@@ -152,6 +156,7 @@ export interface AppDataContextValue {
   setAutoScrollEnabled: (enabled: boolean) => Promise<void>;
   setAutoScrollSpeedIndex: (index: number) => Promise<void>;
   setWebViewDarkMode: (mode: WebViewDarkModePreference) => Promise<void>;
+  acknowledgeContentNotice: () => Promise<void>;
   recordBlockedAds: (delta: number) => Promise<void>;
   clearPrefetchCache: () => Promise<void>;
   listArticlesByPackAndCategory: (
@@ -169,7 +174,11 @@ export interface AppDataContextValue {
   getArticleById: (articleId: string) => Promise<Article | null>;
   getCacheEntry: (articleId: string) => Promise<CacheEntry | null>;
   recordArticleRead: (articleId: string, category: string) => Promise<void>;
-  toggleArticleRead: (articleId: string, nextIsRead: boolean) => Promise<void>;
+  toggleArticleRead: (
+    articleId: string,
+    nextIsRead: boolean,
+    category?: string
+  ) => Promise<void>;
   markArticlesRead: (articleIds: readonly string[]) => Promise<void>;
   toggleSaved: (articleId: string) => Promise<void>;
   createBookmarkFolder: (name: string) => Promise<BookmarkFolder | null>;
@@ -354,9 +363,13 @@ export function AppDataProvider({
   const [isSyncing, setIsSyncing] = useState(false);
   const [lastSyncResult, setLastSyncResult] =
     useState<SyncAllFeedsResult | null>(null);
+  const [lastSyncError, setLastSyncError] = useState<string | null>(null);
   const [isPrefetching, setIsPrefetching] = useState(false);
   const [lastPrefetchResult, setLastPrefetchResult] =
     useState<WifiPrefetchAndPurgeResult | null>(null);
+  const [lastPrefetchError, setLastPrefetchError] = useState<string | null>(
+    null
+  );
   const [prefetchBatchSize, setPrefetchBatchSizeState] = useState<number>(
     DEFAULT_USER_PREFETCH_BATCH_SIZE
   );
@@ -376,6 +389,8 @@ export function AppDataProvider({
   );
   const [webViewDarkMode, setWebViewDarkModeState] =
     useState<WebViewDarkModePreference>(DEFAULT_WEBVIEW_DARK_MODE);
+  const [contentNoticeAcknowledged, setContentNoticeAcknowledgedState] =
+    useState(true);
   const [dataVersion, setDataVersion] = useState(0);
   const [sessionReadIds, setSessionReadIds] = useState<ReadonlySet<string>>(
     () => new Set()
@@ -406,6 +421,7 @@ export function AppDataProvider({
       savedAutoScrollEnabled,
       savedAutoScrollSpeedIndex,
       savedWebViewDarkMode,
+      savedContentNoticeAcknowledged,
       savedCustomAdBlockRules,
     ] = await Promise.all([
       rt.catalogRepo.getResolvedFeeds(),
@@ -424,6 +440,7 @@ export function AppDataProvider({
       rt.settingsRepo.getAutoScrollEnabled(),
       rt.settingsRepo.getAutoScrollSpeedIndex(),
       rt.settingsRepo.getWebViewDarkMode(),
+      rt.settingsRepo.getContentNoticeAcknowledged(),
       rt.settingsRepo.listCustomAdBlockRules(),
     ]);
 
@@ -449,6 +466,7 @@ export function AppDataProvider({
     setAutoScrollEnabledState(savedAutoScrollEnabled);
     setAutoScrollSpeedIndexState(savedAutoScrollSpeedIndex);
     setWebViewDarkModeState(savedWebViewDarkMode);
+    setContentNoticeAcknowledgedState(savedContentNoticeAcknowledged);
     setDataVersion((v) => v + 1);
     done(`feeds=${feeds.length} caches=${caches.length}`);
   }, []);
@@ -514,9 +532,25 @@ export function AppDataProvider({
           !controller.signal.aborted
         ) {
           setLastSyncResult(result);
+          if (result.fetchedFeeds === 0 && result.failedFeeds > 0) {
+            setLastSyncError(
+              'フィードを取得できませんでした。通信状態を確認して再度お試しください。'
+            );
+          } else if (result.failedFeeds > 0) {
+            setLastSyncError(
+              `${result.failedFeeds}件のフィードを取得できませんでした。`
+            );
+          } else {
+            setLastSyncError(null);
+          }
         }
         return result;
       } catch {
+        if (mountedRef.current && operationGenRef.current === myGen) {
+          setLastSyncError(
+            '記事の更新に失敗しました。通信状態を確認して再度お試しください。'
+          );
+        }
         return null;
       } finally {
         if (syncAbortRef.current === controller) {
@@ -575,9 +609,15 @@ export function AppDataProvider({
             !controller.signal.aborted
           ) {
             setLastPrefetchResult(result);
+            setLastPrefetchError(null);
           }
           return result;
         } catch {
+          if (mountedRef.current && operationGenRef.current === myGen) {
+            setLastPrefetchError(
+              'ダウンロードに失敗しました。Wi-Fi接続を確認して再度お試しください。'
+            );
+          }
           return null;
         } finally {
           if (prefetchAbortRef.current === controller) {
@@ -807,7 +847,11 @@ export function AppDataProvider({
   );
 
   const toggleArticleRead = useCallback(
-    async (articleId: string, nextIsRead: boolean): Promise<void> => {
+    async (
+      articleId: string,
+      nextIsRead: boolean,
+      category?: string
+    ): Promise<void> => {
       const rt = runtimeRef.current;
       if (!rt || !articleId) {
         return;
@@ -841,7 +885,12 @@ export function AppDataProvider({
           });
         }
       }
-      await rt.articleRepo.setArticleRead(articleId, nextIsRead);
+      await rt.articleRepo.setArticleRead(
+        articleId,
+        nextIsRead,
+        category,
+        rt.now()
+      );
     },
     []
   );
@@ -885,7 +934,7 @@ export function AppDataProvider({
           return next;
         });
       }
-      await rt.articleRepo.markArticlesRead(uniqueIds);
+      await rt.articleRepo.markArticlesRead(uniqueIds, rt.now());
     },
     []
   );
@@ -1019,7 +1068,7 @@ export function AppDataProvider({
     async (word: string): Promise<boolean> => {
       const rt = runtimeRef.current;
       const trimmed = word.trim();
-      if (!rt || !trimmed) {
+      if (!rt || !trimmed || !isInterestKeywordLongEnough(trimmed)) {
         return false;
       }
       const existing = await rt.settingsRepo.listInterestKeywords();
@@ -1364,6 +1413,17 @@ export function AppDataProvider({
     []
   );
 
+  const acknowledgeContentNotice = useCallback(async (): Promise<void> => {
+    const rt = runtimeRef.current;
+    if (!rt) {
+      return;
+    }
+    await rt.settingsRepo.setContentNoticeAcknowledged(true, rt.now());
+    if (mountedRef.current) {
+      setContentNoticeAcknowledgedState(true);
+    }
+  }, []);
+
   const recordBlockedAds = useCallback(async (delta: number): Promise<void> => {
     const rt = runtimeRef.current;
     if (!rt || !Number.isFinite(delta) || delta <= 0) {
@@ -1415,8 +1475,10 @@ export function AppDataProvider({
       networkState,
       isSyncing,
       lastSyncResult,
+      lastSyncError,
       isPrefetching,
       lastPrefetchResult,
+      lastPrefetchError,
       prefetchBatchSize,
       totalBlockedAds,
       readerFontSize,
@@ -1425,6 +1487,7 @@ export function AppDataProvider({
       autoScrollEnabled,
       autoScrollSpeedIndex,
       webViewDarkMode,
+      contentNoticeAcknowledged,
       dataVersion,
       sessionReadIds,
       sessionUnreadIds,
@@ -1441,6 +1504,7 @@ export function AppDataProvider({
       setAutoScrollEnabled,
       setAutoScrollSpeedIndex,
       setWebViewDarkMode,
+      acknowledgeContentNotice,
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,
@@ -1484,8 +1548,10 @@ export function AppDataProvider({
       networkState,
       isSyncing,
       lastSyncResult,
+      lastSyncError,
       isPrefetching,
       lastPrefetchResult,
+      lastPrefetchError,
       prefetchBatchSize,
       totalBlockedAds,
       readerFontSize,
@@ -1494,6 +1560,7 @@ export function AppDataProvider({
       autoScrollEnabled,
       autoScrollSpeedIndex,
       webViewDarkMode,
+      contentNoticeAcknowledged,
       dataVersion,
       sessionReadIds,
       sessionUnreadIds,
@@ -1510,6 +1577,7 @@ export function AppDataProvider({
       setAutoScrollEnabled,
       setAutoScrollSpeedIndex,
       setWebViewDarkMode,
+      acknowledgeContentNotice,
       recordBlockedAds,
       clearPrefetchCache,
       listArticlesByPackAndCategory,

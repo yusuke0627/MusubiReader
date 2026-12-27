@@ -195,6 +195,17 @@ describe('parseFeedBytes', () => {
     expect(items[0].summary).toBe('短い要約テキスト');
   });
 
+  test('drops items whose URL is not http or https', () => {
+    const xml = `<?xml version="1.0" encoding="UTF-8"?>
+      <rss version="2.0"><channel>
+        <item><title>安全な記事</title><link>https://example.com/ok</link></item>
+        <item><title>危険な記事</title><link>javascript:alert(1)</link></item>
+      </channel></rss>`;
+    const items = parseFeedXml(xml);
+    expect(items).toHaveLength(1);
+    expect(items[0].url).toBe('https://example.com/ok');
+  });
+
   test('parseFeedXml caps oversized feeds to MAX_ITEMS_PER_FEED newest items before parsing', () => {
     const rawItems = Array.from(
       { length: 200 },

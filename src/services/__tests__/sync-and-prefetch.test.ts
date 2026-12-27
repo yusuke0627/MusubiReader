@@ -1352,6 +1352,13 @@ describe('notifications setup and permission helpers', () => {
     expect(blockedCount).toBe(2);
     expect(rewritten).not.toContain('<script');
     expect(rewritten).not.toContain('<iframe');
+    expect(
+      rewriteCachedHtml(
+        '<html><body><img src="x.jpg" onerror="alert(1)"><object data="x"></object><meta http-equiv="refresh" content="0"></body></html>',
+        'https://example.com/post/1',
+        new Map()
+      )
+    ).not.toMatch(/onerror|<object|http-equiv="refresh"/i);
     expect(rewritten).toContain('<img src="img-0.jpg">');
     expect(rewritten).toContain('<p>本文</p>');
     expect(rewritten).toContain('name="viewport"');
@@ -1469,12 +1476,21 @@ describe('notifications setup and permission helpers', () => {
 });
 
 describe('notification tap navigation', () => {
-  test('resolveNotificationRoute routes explicit route and legacy keyword payloads to pickup tab', () => {
+  test('resolveNotificationRoute routes a single article to the reader and multi-hit payloads to pickup', () => {
     expect(
       resolveNotificationRoute({ route: PICKUP_NOTIFICATION_ROUTE })
     ).toBe('/(tabs)/pickup');
     expect(
       resolveNotificationRoute({ articleIds: ['art-1'], matchedKeywords: ['Rust'] })
+    ).toBe('/article/art-1');
+    expect(
+      resolveNotificationRoute({ route: '/article/art-9' })
+    ).toBe('/article/art-9');
+    expect(
+      resolveNotificationRoute({
+        articleIds: ['art-1', 'art-2'],
+        matchedKeywords: ['Rust'],
+      })
     ).toBe('/(tabs)/pickup');
     expect(resolveNotificationRoute({})).toBeNull();
     expect(resolveNotificationRoute(undefined)).toBeNull();
@@ -1515,11 +1531,11 @@ describe('notification tap navigation', () => {
 
     await Promise.resolve();
     await Promise.resolve();
-    expect(navigated).toEqual(['/(tabs)/pickup']);
+    expect(navigated).toEqual(['/article/a1']);
 
     // Same notification identifier fired again should be ignored
     listenerRef.current?.(coldStartResponse);
-    expect(navigated).toEqual(['/(tabs)/pickup']);
+    expect(navigated).toEqual(['/article/a1']);
 
     // New notification tap navigates again
     listenerRef.current?.({
@@ -1532,7 +1548,7 @@ describe('notification tap navigation', () => {
         },
       },
     });
-    expect(navigated).toEqual(['/(tabs)/pickup', '/(tabs)/pickup']);
+    expect(navigated).toEqual(['/article/a1', '/(tabs)/pickup']);
 
     unsubscribe();
     expect(remove).toHaveBeenCalledTimes(1);

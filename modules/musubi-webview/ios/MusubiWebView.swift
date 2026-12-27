@@ -862,6 +862,8 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate, 
   private func loadOfflineHtmlIfAvailable(baseUrlString: String) -> Bool {
     guard let path = offlineHtmlPath?.trimmingCharacters(in: .whitespacesAndNewlines),
           !path.isEmpty,
+          path.contains("/musubi-prefetch/"),
+          !path.contains("/../"),
           let fileUrl = resolveLocalFileURL(path),
           fileUrl.isFileURL,
           FileManager.default.isReadableFile(atPath: fileUrl.path) else {
@@ -1524,9 +1526,17 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate, 
   }
 
   private static func buildCustomHideSelectorsScript(_ selectors: [String]) -> String {
+    let unsafeSelector = try? NSRegularExpression(
+      pattern: #"[{};<\\\r\n\0]|javascript:|expression\("#,
+      options: [.caseInsensitive]
+    )
     let cleaned = selectors
       .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
-      .filter { !$0.isEmpty && $0.count <= 240 }
+      .filter { selector in
+        guard !selector.isEmpty && selector.count <= 240 else { return false }
+        let range = NSRange(selector.startIndex..<selector.endIndex, in: selector)
+        return unsafeSelector?.firstMatch(in: selector, options: [], range: range) == nil
+      }
     let jsonData = (try? JSONSerialization.data(withJSONObject: cleaned, options: [])) ?? Data("[]".utf8)
     let jsonLiteral = String(data: jsonData, encoding: .utf8) ?? "[]"
     return #"""
@@ -2052,9 +2062,18 @@ public final class MusubiWebView: ExpoView, WKNavigationDelegate, WKUIDelegate, 
       return
     }
 
-    if scheme == "http" || scheme == "https" || scheme == "about" || scheme == "data" || scheme == "blob" {
+    if scheme == "http" || scheme == "https" || scheme == "about" {
       if isShowingOfflineFallback && (scheme == "http" || scheme == "https") && (navigationAction.targetFrame?.isMainFrame ?? true) {
         isShowingOfflineFallback = false
+      }
+      decisionHandler(.allow)
+      return
+    }
+
+    if scheme == "data" || scheme == "blob" {
+      if navigationAction.targetFrame?.isMainFrame == true {
+        decisionHandler(.cancel)
+        return
       }
       decisionHandler(.allow)
       return

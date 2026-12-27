@@ -1,6 +1,7 @@
 import { type Href, useRouter, useScrollToTop } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Alert,
   Linking,
   Pressable,
   ScrollView,
@@ -12,6 +13,7 @@ import {
   View,
 } from 'react-native';
 import appConfig from '../../app.json';
+import { MY_RSS_PACK_ID } from '../../src/domain/catalog-merge';
 import { PREFETCH_BATCH_SIZE_OPTIONS } from '../../src/data/repositories/settings-repository';
 import { exportCustomAdBlockRulesJson } from '../../src/domain/adblock-rules';
 import { useAppData } from '../../src/state/app-context';
@@ -48,6 +50,8 @@ export default function SourcesScreen() {
     networkState,
     isPrefetching,
     lastPrefetchResult,
+    lastSyncResult,
+    lastSyncError,
     prefetchBatchSize,
     totalBlockedAds,
     refreshNetworkState,
@@ -210,6 +214,32 @@ export default function SourcesScreen() {
         })}
       </View>
 
+      <View
+        style={[
+          styles.card,
+          { backgroundColor: colors.surface, borderColor: colors.border, marginTop: 10 },
+        ]}
+      >
+        <View style={styles.row}>
+          <View style={styles.rowTextCol}>
+            <Text style={[styles.rowTitle, { color: colors.text }]}>
+              マイRSS（{customFeeds.length}サイト）
+            </Text>
+            <Text style={[styles.rowSubtitle, { color: colors.textSecondary }]}>
+              自分で追加したRSSをホームの「マイRSS」タブに表示します
+            </Text>
+          </View>
+          <Switch
+            testID="pack-toggle-my-rss"
+            accessibilityLabel="マイRSSを有効にする"
+            value={packSettingMap.get(MY_RSS_PACK_ID) ?? true}
+            onValueChange={(nextValue) =>
+              void setPackEnabled(MY_RSS_PACK_ID, nextValue)
+            }
+          />
+        </View>
+      </View>
+
       {/* マイRSS（汎用RSS追加） */}
       <Text style={[styles.sectionHeader, { color: colors.textSecondary }]}>
         マイRSS（汎用RSS・Atomの追加）
@@ -228,7 +258,7 @@ export default function SourcesScreen() {
             setRssUrlDraft(text);
             if (rssFeedback) setRssFeedback(null);
           }}
-          placeholder="RSS / Atom URL (例: https://example.com/feed)"
+          placeholder="RSS / Atom のURL（例: https://example.com/feed）"
           placeholderTextColor={colors.textMuted}
           autoCapitalize="none"
           keyboardType="url"
@@ -524,6 +554,18 @@ export default function SourcesScreen() {
             );
           })}
         </View>
+        {lastSyncError ? (
+          <Text style={[styles.rowSubtitle, { color: colors.danger }]}>
+            {lastSyncError}
+          </Text>
+        ) : lastSyncResult ? (
+          <Text style={[styles.rowSubtitle, { color: colors.textMuted }]}>
+            直近の同期: {lastSyncResult.fetchedFeeds}件成功
+            {lastSyncResult.failedFeeds > 0
+              ? ` / ${lastSyncResult.failedFeeds}件失敗`
+              : ''}
+          </Text>
+        ) : null}
         {lastPrefetchResult ? (
           <Text style={[styles.rowSubtitle, { color: colors.textMuted }]}>
             直近の実行:{' '}
@@ -552,7 +594,22 @@ export default function SourcesScreen() {
           <Pressable
             testID="clear-cache-button"
             accessibilityRole="button"
-            onPress={() => void clearPrefetchCache()}
+            onPress={() => {
+              Alert.alert(
+                'キャッシュを削除',
+                'ダウンロード済みの記事キャッシュをすべて削除しますか？ブックマークした記事のメタデータは残ります。',
+                [
+                  { text: 'キャンセル', style: 'cancel' },
+                  {
+                    text: '削除',
+                    style: 'destructive',
+                    onPress: () => {
+                      void clearPrefetchCache();
+                    },
+                  },
+                ]
+              );
+            }}
             style={[
               styles.primaryBtn,
               { backgroundColor: colors.dangerSoft },
@@ -660,7 +717,7 @@ export default function SourcesScreen() {
               ]}
             >
               <Text style={[styles.clearBtnText, { color: colors.accentText }]}>
-                WKContentRuleList JSONを共有・出力
+                学習した広告ブロックルールを共有
               </Text>
             </Pressable>
           </>
@@ -676,6 +733,12 @@ export default function SourcesScreen() {
           { backgroundColor: colors.surface, borderColor: colors.border },
         ]}
       >
+        <View style={[styles.row, { borderBottomColor: colors.border, borderBottomWidth: StyleSheet.hairlineWidth }]}>
+          <Text style={[styles.rowSubtitle, { color: colors.textSecondary }]}>
+            まとめサイトの記事内容は各サイトが公開しているものです。読みたくないサイトは非表示、特定の話題はNGワードで除外できます。
+          </Text>
+        </View>
+
         <Pressable
           testID="open-privacy-policy-button"
           accessibilityRole="link"

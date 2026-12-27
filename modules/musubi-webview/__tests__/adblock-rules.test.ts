@@ -42,6 +42,12 @@ describe('resolveAdBlockRulesJson', () => {
     const unknownActionType = JSON.stringify([
       { trigger: { 'url-filter': '^https://ads\\.example/' }, action: { type: 'allow' } },
     ]);
+    const ignorePrevious = JSON.stringify([
+      {
+        trigger: { 'url-filter': '^https://ads\\.example/' },
+        action: { type: 'ignore-previous-rules' },
+      },
+    ]);
     const missingSelector = JSON.stringify([
       { trigger: { 'url-filter': '^https://.*' }, action: { type: 'css-display-none' } },
     ]);
@@ -49,6 +55,7 @@ describe('resolveAdBlockRulesJson', () => {
     expect(resolveAdBlockRulesJson(missingUrlFilter)).toBe(expectedDefaultJson);
     expect(resolveAdBlockRulesJson(emptyUrlFilter)).toBe(expectedDefaultJson);
     expect(resolveAdBlockRulesJson(unknownActionType)).toBe(expectedDefaultJson);
+    expect(resolveAdBlockRulesJson(ignorePrevious)).toBe(expectedDefaultJson);
     expect(resolveAdBlockRulesJson(missingSelector)).toBe(expectedDefaultJson);
   });
 

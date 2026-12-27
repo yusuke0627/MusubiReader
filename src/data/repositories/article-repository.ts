@@ -23,6 +23,20 @@ import {
 
 export type PurgePlan = ReturnType<typeof planPurge>;
 
+export interface ArticleSyncIndexEntry {
+  id: string;
+  packId: string;
+  siteName: string;
+  category: string;
+  title: string;
+  summary: string;
+  publishedAt: number;
+  fetchedAt: number;
+  isSaved: boolean;
+  isRead: boolean;
+  isPrefetched: boolean;
+}
+
 interface ArticleRow {
   id: string;
   pack_id: string;
@@ -177,116 +191,27 @@ export class ArticleRepository {
   async listByPackAndCategory(
     packId: string,
     category?: string | readonly string[],
-    limit: number = 400
+    limit?: number
   ): Promise<Article[]> {
-    const safeLimit = Math.max(1, Math.floor(limit));
-    const categoryList =
-      category === undefined
-        ? undefined
-        : typeof category === 'string'
-          ? [category]
-          : Array.from(new Set(category.filter(Boolean)));
-    if (categoryList && categoryList.length === 0) {
-      return [];
-    }
-
-    let sql: string;
-    let params: Array<string | number>;
-    if (categoryList === undefined) {
-      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
-           WHERE pack_id = ?
-           ORDER BY published_at DESC, fetched_at DESC, id ASC
-           LIMIT ?`;
-      params = [packId, safeLimit];
-    } else if (categoryList.length === 1) {
-      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
-           WHERE pack_id = ? AND category = ?
-           ORDER BY published_at DESC, fetched_at DESC, id ASC
-           LIMIT ?`;
-      params = [packId, categoryList[0], safeLimit];
-    } else {
-      const catPlaceholders = buildInPlaceholders(categoryList.length);
-      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
-           WHERE pack_id = ? AND category IN (${catPlaceholders})
-           ORDER BY published_at DESC, fetched_at DESC, id ASC
-           LIMIT ?`;
-      params = [packId, ...categoryList, safeLimit];
-    }
-
-    const [rows, blocking] = await Promise.all([
-      this.db.getAllAsync<ArticleRow>(sql, params),
-      this.loadBlockingContext(),
-    ]);
-
-    return rows
-      .map(mapArticleRow)
-      .filter(
-        (article) =>
-          !isArticleBlocked(article, blocking.ngWords, blocking.mutedSiteIds)
-      );
+    return this.listArticles({ packIds: [packId], category, limit });
   }
 
   async listByPacksAndCategory(
     packIds: readonly string[],
     category?: string | readonly string[],
-    limit: number = 400
+    limit?: number
   ): Promise<Article[]> {
     if (packIds.length === 0) {
       return [];
     }
-    const safeLimit = Math.max(1, Math.floor(limit));
-    const categoryList =
-      category === undefined
-        ? undefined
-        : typeof category === 'string'
-          ? [category]
-          : Array.from(new Set(category.filter(Boolean)));
-    if (categoryList && categoryList.length === 0) {
-      return [];
-    }
-
-    const placeholders = buildInPlaceholders(packIds.length);
-    let sql: string;
-    let params: Array<string | number>;
-    if (categoryList === undefined) {
-      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
-           WHERE pack_id IN (${placeholders})
-           ORDER BY published_at DESC, fetched_at DESC, id ASC
-           LIMIT ?`;
-      params = [...packIds, safeLimit];
-    } else if (categoryList.length === 1) {
-      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
-           WHERE pack_id IN (${placeholders}) AND category = ?
-           ORDER BY published_at DESC, fetched_at DESC, id ASC
-           LIMIT ?`;
-      params = [...packIds, categoryList[0], safeLimit];
-    } else {
-      const catPlaceholders = buildInPlaceholders(categoryList.length);
-      sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
-           WHERE pack_id IN (${placeholders}) AND category IN (${catPlaceholders})
-           ORDER BY published_at DESC, fetched_at DESC, id ASC
-           LIMIT ?`;
-      params = [...packIds, ...categoryList, safeLimit];
-    }
-
-    const [rows, blocking] = await Promise.all([
-      this.db.getAllAsync<ArticleRow>(sql, params),
-      this.loadBlockingContext(),
-    ]);
-
-    return rows
-      .map(mapArticleRow)
-      .filter(
-        (article) =>
-          !isArticleBlocked(article, blocking.ngWords, blocking.mutedSiteIds)
-      );
+    return this.listArticles({ packIds, category, limit });
   }
 
   async listPickup(): Promise<
     Array<{ article: Article; matchedKeywords: string[] }>
   > {
     const [articles, keywords, blocking] = await Promise.all([
-      this.listAllArticles(),
+      this.listArticles({}),
       queryWordRules(this.db, 'interest_keywords'),
       this.loadBlockingContext(),
     ]);
@@ -316,6 +241,40 @@ export class ArticleRepository {
       []
     );
     return rows.map(mapArticleRow);
+  }
+
+  async listArticleSyncIndex(): Promise<ArticleSyncIndexEntry[]> {
+    const rows = await this.db.getAllAsync<{
+      id: string;
+      pack_id: string;
+      site_name: string;
+      category: string;
+      title: string;
+      summary: string;
+      published_at: number;
+      fetched_at: number;
+      is_saved: number;
+      is_read: number;
+      is_prefetched: number;
+    }>(
+      `SELECT id, pack_id, site_name, category, title, summary,
+              published_at, fetched_at, is_saved, is_read, is_prefetched
+       FROM articles`,
+      []
+    );
+    return rows.map((row) => ({
+      id: row.id,
+      packId: row.pack_id,
+      siteName: row.site_name,
+      category: row.category,
+      title: row.title,
+      summary: row.summary,
+      publishedAt: row.published_at,
+      fetchedAt: row.fetched_at,
+      isSaved: fromSqlBool(row.is_saved),
+      isRead: fromSqlBool(row.is_read),
+      isPrefetched: fromSqlBool(row.is_prefetched),
+    }));
   }
 
   async getById(articleId: string): Promise<Article | null> {
@@ -369,17 +328,38 @@ export class ArticleRepository {
     });
   }
 
-  async setArticleRead(articleId: string, isRead: boolean): Promise<void> {
+  async setArticleRead(
+    articleId: string,
+    isRead: boolean,
+    category?: string,
+    nowMs: number = Date.now()
+  ): Promise<void> {
     if (!articleId) {
       return;
     }
-    await this.db.runAsync('UPDATE articles SET is_read = ? WHERE id = ?', [
-      toSqlBool(isRead),
-      articleId,
-    ]);
+    if (isRead) {
+      const article = await this.getById(articleId);
+      await this.recordRead(
+        articleId,
+        category ?? article?.category ?? '',
+        nowMs
+      );
+      return;
+    }
+    await this.db.withTransactionAsync(async () => {
+      await this.db.runAsync('UPDATE articles SET is_read = 0 WHERE id = ?', [
+        articleId,
+      ]);
+      await this.db.runAsync('DELETE FROM read_history WHERE article_id = ?', [
+        articleId,
+      ]);
+    });
   }
 
-  async markArticlesRead(articleIds: readonly string[]): Promise<number> {
+  async markArticlesRead(
+    articleIds: readonly string[],
+    nowMs: number = Date.now()
+  ): Promise<number> {
     const uniqueIds = Array.from(new Set(articleIds.filter(Boolean)));
     if (uniqueIds.length === 0) {
       return 0;
@@ -390,11 +370,25 @@ export class ArticleRepository {
       for (let i = 0; i < uniqueIds.length; i += CHUNK_SIZE) {
         const chunk = uniqueIds.slice(i, i + CHUNK_SIZE);
         const placeholders = buildInPlaceholders(chunk.length);
+        const unreadRows = await this.db.getAllAsync<{
+          id: string;
+          category: string;
+        }>(
+          `SELECT id, category FROM articles WHERE id IN (${placeholders}) AND is_read = 0`,
+          chunk
+        );
         const res = await this.db.runAsync(
           `UPDATE articles SET is_read = 1 WHERE id IN (${placeholders}) AND is_read = 0`,
           chunk
         );
         totalChanges += res.changes;
+        for (const row of unreadRows) {
+          const historyId = `${nowMs}-${++readHistorySeq}-${row.id}`;
+          await this.db.runAsync(
+            'INSERT INTO read_history (id, article_id, category, read_at) VALUES (?, ?, ?, ?)',
+            [historyId, row.id, row.category, nowMs]
+          );
+        }
       }
     });
     return totalChanges;
@@ -563,6 +557,60 @@ export class ArticleRepository {
       'UPDATE articles SET bookmark_folder_id = ? WHERE id = ?',
       [folderId, articleId]
     );
+  }
+
+  private async listArticles(options: {
+    packIds?: readonly string[];
+    category?: string | readonly string[];
+    limit?: number;
+  }): Promise<Article[]> {
+    const categoryList =
+      options.category === undefined
+        ? undefined
+        : typeof options.category === 'string'
+          ? [options.category]
+          : Array.from(new Set(options.category.filter(Boolean)));
+    if (categoryList && categoryList.length === 0) {
+      return [];
+    }
+
+    const blocking = await this.loadBlockingContext();
+    const where: string[] = [];
+    const params: Array<string | number> = [];
+
+    if (options.packIds && options.packIds.length > 0) {
+      where.push(`pack_id IN (${buildInPlaceholders(options.packIds.length)})`);
+      params.push(...options.packIds);
+    }
+    if (categoryList?.length === 1) {
+      where.push('category = ?');
+      params.push(categoryList[0]);
+    } else if (categoryList && categoryList.length > 1) {
+      where.push(`category IN (${buildInPlaceholders(categoryList.length)})`);
+      params.push(...categoryList);
+    }
+    if (blocking.mutedSiteIds.size > 0) {
+      const mutedIds = Array.from(blocking.mutedSiteIds);
+      where.push(`site_id NOT IN (${buildInPlaceholders(mutedIds.length)})`);
+      params.push(...mutedIds);
+    }
+
+    const whereSql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : '';
+    let sql = `SELECT ${ARTICLE_SELECT_COLUMNS} FROM articles
+           ${whereSql}
+           ORDER BY published_at DESC, fetched_at DESC, id ASC`;
+    if (options.limit !== undefined) {
+      sql += '\n           LIMIT ?';
+      params.push(Math.max(1, Math.floor(options.limit)));
+    }
+
+    const rows = await this.db.getAllAsync<ArticleRow>(sql, params);
+    return rows
+      .map(mapArticleRow)
+      .filter(
+        (article) =>
+          !isArticleBlocked(article, blocking.ngWords, blocking.mutedSiteIds)
+      );
   }
 
   private async loadBlockingContext(): Promise<{

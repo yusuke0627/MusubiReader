@@ -772,9 +772,16 @@ describe('MusubiReader UI smoke tests', () => {
     expect(override?.muted).toBe(false);
 
     // Clear prefetch cache
+    const cacheAlertSpy = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _msg, buttons) => {
+        const confirmBtn = buttons?.find((b) => b.style !== 'cancel');
+        confirmBtn?.onPress?.();
+      });
     await act(async () => {
       pressNode(findByTestId(root.container, 'clear-cache-button'));
     });
+    cacheAlertSpy.mockRestore();
     await flushEffects();
     expect(await articleRepo.listCacheEntries()).toHaveLength(0);
     expect(deletedPaths.length).toBeGreaterThan(0);
@@ -1797,11 +1804,18 @@ describe('MusubiReader UI smoke tests', () => {
     expect(restored?.bookmarkFolderId).toBe(techFolderId);
 
     // 5. Delete custom folder -> article is preserved as unfiled (bookmarkFolderId = null)
+    const folderAlertSpy = jest
+      .spyOn(Alert, 'alert')
+      .mockImplementation((_title, _msg, buttons) => {
+        const confirmBtn = buttons?.find((b) => b.style !== 'cancel');
+        confirmBtn?.onPress?.();
+      });
     await act(async () => {
       pressNode(
         findByTestId(root.container, `bookmark-folder-delete-${techFolderId}`)
       );
     });
+    folderAlertSpy.mockRestore();
     await flushEffects();
     await flushEffects();
 
@@ -1929,6 +1943,145 @@ describe('MusubiReader UI smoke tests', () => {
     expect(extractAllText(root.container)).toContain(
       'Switch 2 の最新リーク情報まとめ'
     );
+
+    await act(async () => {
+      root.unmount();
+    });
+    await flushEffects();
+    close();
+  });
+
+  test('HomeScreen shows the first-run content notice until the user acknowledges it', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+    await catalogRepo.getEffectiveCatalog();
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 0,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <HomeScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(findByTestId(root.container, 'home-content-notice')).toBeDefined();
+    expect(extractAllText(root.container)).toContain(
+      'まとめサイトの記事は各サイトが公開している内容です'
+    );
+
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-content-notice-ack'));
+    });
+    await flushEffects();
+    expect(queryByTestId(root.container, 'home-content-notice')).toBeNull();
+    expect(await settingsRepo.getContentNoticeAcknowledged()).toBe(true);
+
+    await act(async () => {
+      root.unmount();
+    });
+    await flushEffects();
+    close();
+  });
+
+  test('HomeScreen shows a sync error banner and reset clears the search query', async () => {
+    const { db, close } = createInMemoryDb();
+    await openDatabase(db);
+    const catalogRepo = new CatalogRepository(db);
+    const articleRepo = new ArticleRepository(db);
+    const settingsRepo = new SettingsRepository(db);
+    await catalogRepo.getEffectiveCatalog();
+    await articleRepo.upsertArticles([
+      makeSampleArticle({
+        id: 'reset-search-1',
+        title: 'リセット確認用の記事',
+      }),
+    ]);
+
+    const runtime: AppRuntimeOverrides = {
+      db,
+      catalogRepo,
+      articleRepo,
+      settingsRepo,
+      getNetworkStateFn: async () => ({ type: 'WIFI', isConnected: true }),
+      syncFn: async () => ({
+        fetchedFeeds: 0,
+        failedFeeds: 3,
+        newArticles: 0,
+        newKeywordMatches: [],
+      }),
+      prefetchFn: async () => ({
+        skippedNotWifi: false,
+        prefetchedCount: 0,
+        purgedCacheCount: 0,
+        purgedMetadataCount: 0,
+      }),
+      registerBackgroundFn: async () => {},
+      configureNotificationsFn: async () => {},
+      remoteConfig: { catalogUrl: null, adBlockRulesUrl: null },
+    };
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <HomeScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+    await flushEffects();
+
+    expect(findByTestId(root.container, 'home-sync-error-banner')).toBeDefined();
+    expect(extractAllText(root.container)).toContain(
+      'フィードを取得できませんでした'
+    );
+
+    await act(async () => {
+      findByTestId(root.container, 'home-search-input').props.onChangeText(
+        'リセット'
+      );
+    });
+    expect(findByTestId(root.container, 'home-active-filter-summary')).toBeDefined();
+    expect(extractAllText(root.container)).toContain('検索: リセット');
+
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'home-active-filter-reset'));
+    });
+    expect(queryByTestId(root.container, 'home-active-filter-summary')).toBeNull();
+    expect(extractAllText(root.container)).toContain('リセット確認用の記事');
+    expect(
+      findByTestId(root.container, 'home-search-input').props.value
+    ).toBe('');
 
     await act(async () => {
       root.unmount();
@@ -2134,7 +2287,7 @@ describe('MusubiReader UI smoke tests', () => {
     await flushEffects();
 
     // Immediately reflected in HomeScreen UI (muted color) without re-querying SQLite
-    expect(getTitleColor('read-sync-1', '既読テスト記事1')).toBe('#9CA3AF');
+    expect(getTitleColor('read-sync-1', '既読テスト記事1')).toBe('#4B5563');
     expect(getTitleColor('read-sync-2', '未読のままの記事2')).toBe('#111827');
     expect(listSpy.mock.calls.length).toBe(callsBeforeRead);
 

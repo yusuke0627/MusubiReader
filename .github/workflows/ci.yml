@@ -35,3 +35,34 @@ jobs:
 
       - name: Verify iOS Metro bundle export
         run: npx expo export --platform ios --output-dir /tmp/musubi-ios-export-check --clear
+
+  ios-native:
+    name: iOS Native Compile
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Generate iOS project
+        run: npx expo prebuild --platform ios --non-interactive
+
+      - name: Compile iOS app for simulator
+        run: |
+          cd ios
+          xcodebuild \
+            -workspace MusubiReader.xcworkspace \
+            -scheme MusubiReader \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination 'generic/platform=iOS Simulator' \
+            CODE_SIGNING_ALLOWED=NO \
+            build

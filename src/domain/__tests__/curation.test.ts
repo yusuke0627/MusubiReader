@@ -1,6 +1,7 @@
 import {
   curatePickupArticles,
   isArticleBlocked,
+  isInterestKeywordLongEnough,
   matchInterestKeywords,
   normalizeText,
 } from '../curation';
@@ -69,6 +70,19 @@ describe('matchInterestKeywords', () => {
       keywords
     );
     expect(hits).toEqual(['Tech']);
+  });
+
+  test('ignores interest keywords shorter than 2 characters and ASCII substring false positives', () => {
+    expect(isInterestKeywordLongEnough('の')).toBe(false);
+    expect(isInterestKeywordLongEnough('AI')).toBe(true);
+    const hits = matchInterestKeywords(
+      { title: 'They said hello', summary: 'AI news', tags: [] },
+      [
+        { id: '1', word: 'AI', enabled: true, createdAt: 0 },
+        { id: '2', word: 'の', enabled: true, createdAt: 1 },
+      ]
+    );
+    expect(hits).toEqual(['AI']);
   });
 });
 
