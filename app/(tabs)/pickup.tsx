@@ -97,7 +97,9 @@ export default function PickupScreen() {
     setKeywordError('同じ興味ワードがすでに登録されています。');
   }, [addInterestKeyword, keywordDraft]);
 
-  const handleOpenArticle = useOpenArticle();
+  const handleOpenArticle = useOpenArticle({
+    getSequenceIds: () => items.map((item) => item.article.id),
+  });
 
   const handleToggleSave = useCallback(
     (article: Article) => {

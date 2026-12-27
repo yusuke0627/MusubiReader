@@ -16,6 +16,7 @@ import {
   subscribeNotificationNavigation,
 } from '../src/services/sync-service';
 import { AppDataProvider } from '../src/state/app-context';
+import { clearArticleNavigationSequence } from '../src/state/article-navigation-sequence';
 
 export {
   // Catch any errors thrown by the Layout component.
@@ -51,6 +52,7 @@ function RootLayoutNav() {
 
   useEffect(() => {
     return subscribeNotificationNavigation((route) => {
+      clearArticleNavigationSequence();
       router.navigate(route as Href);
     });
   }, [router]);

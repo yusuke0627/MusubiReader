@@ -649,7 +649,9 @@ export default function HomeScreen() {
     setIsCategorySheetOpen(false);
   }, []);
 
-  const openArticle = useOpenArticle();
+  const openArticle = useOpenArticle({
+    getSequenceIds: () => displayedArticles.map((article) => article.id),
+  });
   const handleOpenArticle = useCallback(
     (article: Article) => {
       perfLog('Home.tapArticle', `${article.id} (${article.siteName})`);

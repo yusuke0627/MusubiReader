@@ -149,7 +149,9 @@ export default function BookmarksScreen() {
     });
   }, [bookmarks, query, selectedFolderFilter, folderNameById]);
 
-  const handleOpenArticle = useOpenArticle();
+  const handleOpenArticle = useOpenArticle({
+    getSequenceIds: () => filteredBookmarks.map((article) => article.id),
+  });
 
   const handleToggleSave = useCallback(
     (article: Article) => {

@@ -17,6 +17,10 @@ import {
   type AppRuntimeOverrides,
 } from '../../state/app-context';
 import { ArticleRow } from '../ArticleRow';
+import {
+  clearArticleNavigationSequence,
+  getArticleNavigationSequence,
+} from '../../state/article-navigation-sequence';
 import { PackSwitcher } from '../PackSwitcher';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
@@ -245,6 +249,9 @@ function makeSampleArticle(overrides: Partial<Article> = {}): Article {
 describe('MusubiReader UI smoke tests', () => {
   beforeEach(() => {
     mockPush.mockClear();
+    act(() => {
+      clearArticleNavigationSequence();
+    });
   });
 
   test('ArticleRow renders title, site name, relative time, optional prefetched badge, and safe action menu', async () => {
@@ -528,6 +535,7 @@ describe('MusubiReader UI smoke tests', () => {
     });
     expect(mockPush).toHaveBeenCalledTimes(1);
     expect(mockPush).toHaveBeenCalledWith('/article/art-tech-1');
+    expect(getArticleNavigationSequence()).toEqual(['art-tech-1']);
 
     await act(async () => {
       root.unmount();
