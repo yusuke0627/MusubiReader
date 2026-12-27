@@ -5,6 +5,7 @@ import {
   normalizeCharset,
   readAsciiPrefix,
 } from './charset';
+import { isValidHttpUrl } from './catalog-merge';
 import type { ParsedFeedItem } from './types';
 
 const CDATA_SPLIT_REGEX = /(<!\[CDATA\[[\s\S]*?\]\]>)/g;
@@ -287,12 +288,16 @@ function buildParsedItem(fields: {
   categorySources: unknown[];
 }): ParsedFeedItem | null {
   const title = decodeHtmlText(extractText(fields.rawTitle));
-  if (!title && !fields.url) {
+  const url = isValidHttpUrl(fields.url) ? fields.url.trim() : '';
+  if (!title && !url) {
+    return null;
+  }
+  if (!url) {
     return null;
   }
   return {
     title,
-    url: fields.url,
+    url,
     summary: decodeHtmlText(fields.rawSummary),
     publishedAt: parseTimestamp(fields.rawDate),
     categories: extractCategories(...fields.categorySources),

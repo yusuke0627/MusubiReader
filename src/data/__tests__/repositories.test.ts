@@ -191,8 +191,14 @@ describe('SQLite schema & migrations', () => {
           'ng_words',
           'read_history',
           'prefetch_cache',
+          'schema_migrations',
         ])
       );
+
+      const versions = await db.getAllAsync<{ version: number }>(
+        'SELECT version FROM schema_migrations ORDER BY version'
+      );
+      expect(versions.map((row) => row.version)).toEqual([1, 2, 3]);
 
       const indexes = await db.getAllAsync<{ name: string; sql: string | null }>(
         "SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = 'articles'"
@@ -620,6 +626,36 @@ describe('ArticleRepository', () => {
       await expect(articleRepo.toggleSaved('missing-id')).rejects.toThrow(
         'Article not found: missing-id'
       );
+
+      const many = Array.from({ length: 420 }, (_, i) =>
+        makeArticle({
+          id: `bulk-${i}`,
+          packId: 'bulk-pack',
+          siteId: 'bulk-site',
+          title: `Bulk ${i}`,
+          url: `https://example.com/bulk/${i}`,
+          publishedAt: 10_000 + i,
+        })
+      );
+      await articleRepo.upsertArticles(many);
+      expect(await articleRepo.listByPackAndCategory('bulk-pack')).toHaveLength(
+        420
+      );
+      expect(await articleRepo.listArticleSyncIndex()).toHaveLength(
+        (await articleRepo.listAllArticles()).length
+      );
+
+      await articleRepo.setArticleRead('a4', true, 'クラウド・インフラ', 9_000);
+      const historyAfterSwipe = await articleRepo.listReadHistory();
+      expect(historyAfterSwipe.some((entry) => entry.articleId === 'a4')).toBe(
+        true
+      );
+      await articleRepo.setArticleRead('a4', false);
+      expect(
+        (await articleRepo.listReadHistory()).some(
+          (entry) => entry.articleId === 'a4'
+        )
+      ).toBe(false);
     } finally {
       raw.close();
     }
@@ -796,6 +832,20 @@ describe('SettingsRepository', () => {
 
       await settingsRepo.setPrefetchBatchSize(999, 3000);
       expect(await settingsRepo.getPrefetchBatchSize()).toBe(200);
+    } finally {
+      raw.close();
+    }
+  });
+
+  test('SettingsRepository persists first-run content notice acknowledgement', async () => {
+    const { adapter, raw } = createInMemorySQLiteAdapter();
+    try {
+      const db = await openDatabase(adapter);
+      const settingsRepo = new SettingsRepository(db);
+
+      expect(await settingsRepo.getContentNoticeAcknowledged()).toBe(false);
+      await settingsRepo.setContentNoticeAcknowledged(true, 1000);
+      expect(await settingsRepo.getContentNoticeAcknowledged()).toBe(true);
     } finally {
       raw.close();
     }

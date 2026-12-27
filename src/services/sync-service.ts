@@ -1,4 +1,7 @@
-import type { ArticleRepository } from '../data/repositories/article-repository';
+import type {
+  ArticleRepository,
+  ArticleSyncIndexEntry,
+} from '../data/repositories/article-repository';
 import type { CatalogRepository } from '../data/repositories/catalog-repository';
 import type { SettingsRepository } from '../data/repositories/settings-repository';
 import { curatePickupArticles } from '../domain/curation';
@@ -24,7 +27,7 @@ export interface LocalNotifier {
 
 export interface SyncServiceDeps {
   catalogRepo: Pick<CatalogRepository, 'getResolvedFeeds'>;
-  articleRepo: Pick<ArticleRepository, 'listAllArticles' | 'upsertArticles'>;
+  articleRepo: Pick<ArticleRepository, 'listArticleSyncIndex' | 'upsertArticles'>;
   settingsRepo: Pick<
     SettingsRepository,
     'listInterestKeywords' | 'listNgWords' | 'listFeedOverrides' | 'listCustomFeeds'
@@ -74,6 +77,10 @@ export interface NotificationPermissionsLike {
 }
 
 export const PICKUP_NOTIFICATION_ROUTE = '/(tabs)/pickup' as const;
+
+export type AppNotificationRoute =
+  | typeof PICKUP_NOTIFICATION_ROUTE
+  | `/article/${string}`;
 
 export interface NotificationResponseLike {
   notification?: {
@@ -203,14 +210,29 @@ export async function ensureNotificationPermissions(
  */
 export function resolveNotificationRoute(
   data: Record<string, unknown> | undefined
-): typeof PICKUP_NOTIFICATION_ROUTE | null {
+): AppNotificationRoute | null {
   if (!data || typeof data !== 'object') {
     return null;
   }
-  if (data.route === PICKUP_NOTIFICATION_ROUTE) {
-    return PICKUP_NOTIFICATION_ROUTE;
+  const articleIds = Array.isArray(data.articleIds)
+    ? data.articleIds.filter(
+        (id): id is string => typeof id === 'string' && id.trim().length > 0
+      )
+    : [];
+  if (articleIds.length === 1) {
+    return `/article/${articleIds[0]}`;
   }
-  if (Array.isArray(data.articleIds) || Array.isArray(data.matchedKeywords)) {
+  if (typeof data.route === 'string' && data.route.startsWith('/article/')) {
+    const articleId = data.route.slice('/article/'.length).trim();
+    if (articleId && !articleId.includes('/')) {
+      return `/article/${articleId}`;
+    }
+  }
+  if (
+    data.route === PICKUP_NOTIFICATION_ROUTE ||
+    articleIds.length > 1 ||
+    Array.isArray(data.matchedKeywords)
+  ) {
     return PICKUP_NOTIFICATION_ROUTE;
   }
   return null;
@@ -222,7 +244,7 @@ export function resolveNotificationRoute(
  * `onNavigate` once per notification identifier.
  */
 export function subscribeNotificationNavigation(
-  onNavigate: (route: typeof PICKUP_NOTIFICATION_ROUTE) => void,
+  onNavigate: (route: AppNotificationRoute) => void,
   notificationsApi?: Partial<NotificationsModuleLike>
 ): () => void {
   let active = true;
@@ -424,7 +446,7 @@ function buildNotificationPayload(
       title: `ピックアップ新着: ${matchedKeywords.join(', ')}`,
       body: `${article.title} (${article.siteName})`,
       data: {
-        route: PICKUP_NOTIFICATION_ROUTE,
+        route: `/article/${article.id}`,
         articleIds: [article.id],
         url: article.url,
         matchedKeywords,
@@ -464,7 +486,7 @@ export async function syncAllFeeds(
   const [resolvedFeeds, existingArticles, keywords, ngWords, overrides, customFeeds] =
     await Promise.all([
       deps.catalogRepo.getResolvedFeeds(),
-      deps.articleRepo.listAllArticles(),
+      deps.articleRepo.listArticleSyncIndex(),
       deps.settingsRepo.listInterestKeywords(),
       deps.settingsRepo.listNgWords(),
       deps.settingsRepo.listFeedOverrides(),
@@ -472,7 +494,7 @@ export async function syncAllFeeds(
     ]);
   doneLoadExisting(`feeds=${resolvedFeeds.length} existing=${existingArticles.length}`);
 
-  const existingById = new Map<string, Article>();
+  const existingById = new Map<string, ArticleSyncIndexEntry>();
   for (const article of existingArticles) {
     existingById.set(article.id, article);
   }

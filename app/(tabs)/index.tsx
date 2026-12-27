@@ -25,6 +25,7 @@ import {
   type PackTabItem,
 } from '../../src/components/PackSwitcher';
 import { MY_RSS_PACK_ID } from '../../src/domain/catalog-merge';
+import { normalizeText } from '../../src/domain/curation';
 import { dedupeArticles } from '../../src/domain/dedupe';
 import type { Article } from '../../src/domain/types';
 import { useOpenArticle } from '../../src/hooks/use-open-article';
@@ -47,14 +48,19 @@ export default function HomeScreen() {
     networkState,
     isSyncing,
     isPrefetching,
+    lastSyncError,
+    lastPrefetchError,
     lastPrefetchResult,
     prefetchBatchSize,
     dataVersion,
     sessionReadIds,
     sessionUnreadIds,
+    contentNoticeAcknowledged,
     syncNow,
+    prefetchNow,
     syncAndPrefetchNow,
     cancelSyncAndPrefetch,
+    acknowledgeContentNotice,
     setPrefetchBatchSize,
     listArticlesByPackAndCategory,
     listArticlesByPacksAndCategory,
@@ -322,7 +328,7 @@ export default function HomeScreen() {
   );
 
   const normalizedSearchQuery = useMemo(
-    () => searchQuery.trim().toLowerCase(),
+    () => normalizeText(searchQuery),
     [searchQuery]
   );
 
@@ -337,8 +343,9 @@ export default function HomeScreen() {
           return false;
         }
         if (normalizedSearchQuery) {
-          const haystack =
-            `${article.title} ${article.siteName} ${article.category}`.toLowerCase();
+          const haystack = normalizeText(
+            `${article.title} ${article.siteName} ${article.category}`
+          );
           if (!haystack.includes(normalizedSearchQuery)) {
             return false;
           }
@@ -413,6 +420,9 @@ export default function HomeScreen() {
           : `カテゴリ ${effectiveSelectedCategories.length}/${allCategories.length}`
       );
     }
+    if (normalizedSearchQuery) {
+      labels.push(`検索: ${searchQuery.trim()}`);
+    }
     return labels;
   }, [
     unreadOnly,
@@ -421,11 +431,13 @@ export default function HomeScreen() {
     isCategoryNarrowed,
     effectiveSelectedCategories,
     allCategories.length,
+    normalizedSearchQuery,
+    searchQuery,
   ]);
 
   const handleToggleRead = useCallback(
     (article: Article) => {
-      void toggleArticleRead(article.id, !article.isRead);
+      void toggleArticleRead(article.id, !article.isRead, article.category);
     },
     [toggleArticleRead]
   );
@@ -480,6 +492,7 @@ export default function HomeScreen() {
     setDownloadedOnly(false);
     setHideDuplicates(true);
     setSelectedCategories(null);
+    setSearchQuery('');
   }, []);
 
   const handleStartWifiDownload = useCallback(() => {
@@ -547,6 +560,7 @@ export default function HomeScreen() {
     setDownloadedOnly(false);
     setUnreadOnly(false);
     setSelectedCategories(null);
+    setSearchQuery('');
   }, []);
 
   const handlePullRefresh = useCallback(async () => {
@@ -914,6 +928,40 @@ export default function HomeScreen() {
         onOpenCategories={handleOpenCategories}
       />
 
+      {isReady && !contentNoticeAcknowledged ? (
+        <View
+          testID="home-content-notice"
+          style={[
+            styles.contentNotice,
+            {
+              backgroundColor: colors.surface,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <Text style={[styles.contentNoticeText, { color: colors.text }]}>
+            まとめサイトの記事は各サイトが公開している内容です。読みたくないサイトは非表示、話題はNGワードで除外できます。
+          </Text>
+          <Pressable
+            testID="home-content-notice-ack"
+            accessibilityRole="button"
+            accessibilityLabel="注意書きを閉じる"
+            onPress={() => void acknowledgeContentNotice()}
+            style={[
+              styles.cancelActiveBtn,
+              {
+                backgroundColor: colors.accentSoft,
+                borderColor: colors.accent,
+              },
+            ]}
+          >
+            <Text style={[styles.cancelActiveBtnText, { color: colors.accentText }]}>
+              了解
+            </Text>
+          </Pressable>
+        </View>
+      ) : null}
+
       {isSyncing || isPrefetching ? (
         <View
           testID="home-sync-progress-banner"
@@ -959,6 +1007,43 @@ export default function HomeScreen() {
             </Text>
           </Pressable>
         </View>
+      ) : lastSyncError || lastPrefetchError ? (
+        <View
+          testID="home-sync-error-banner"
+          style={[
+            styles.progressBanner,
+            {
+              backgroundColor: colors.dangerSoft,
+              borderBottomColor: colors.border,
+            },
+          ]}
+        >
+          <Text
+            numberOfLines={2}
+            style={[styles.progressBannerText, { color: colors.danger }]}
+          >
+            {lastSyncError ?? lastPrefetchError}
+          </Text>
+          <Pressable
+            testID="home-sync-error-retry"
+            accessibilityRole="button"
+            accessibilityLabel="更新を再試行"
+            onPress={() =>
+              void (lastSyncError ? syncNow() : prefetchNow())
+            }
+            style={[
+              styles.cancelActiveBtn,
+              {
+                backgroundColor: colors.surface,
+                borderColor: colors.danger,
+              },
+            ]}
+          >
+            <Text style={[styles.cancelActiveBtnText, { color: colors.danger }]}>
+              再試行
+            </Text>
+          </Pressable>
+        </View>
       ) : null}
 
       <View
@@ -980,6 +1065,7 @@ export default function HomeScreen() {
             testID="home-search-input"
             value={searchQuery}
             onChangeText={setSearchQuery}
+            accessibilityLabel="タイトル・サイト名で検索"
             placeholder="タイトル・サイト名で検索"
             placeholderTextColor={colors.textMuted}
             returnKeyType="search"
@@ -1025,8 +1111,9 @@ export default function HomeScreen() {
           <Pressable
             testID="home-active-filter-reset"
             accessibilityRole="button"
+            accessibilityLabel="絞り込みをリセット"
             onPress={handleResetAllNarrowing}
-            hitSlop={6}
+            hitSlop={8}
             style={[
               styles.summaryResetBtn,
               {
@@ -1208,7 +1295,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     alignItems: 'center',
     gap: 4,
-    height: 32,
+    minHeight: 44,
     paddingHorizontal: 10,
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
@@ -1231,8 +1318,9 @@ const styles = StyleSheet.create({
     fontWeight: '800',
   },
   headerActionBtn: {
-    width: 32,
-    height: 32,
+    width: 44,
+    minHeight: 44,
+    height: 44,
     borderRadius: 16,
     borderWidth: StyleSheet.hairlineWidth,
     alignItems: 'center',
@@ -1245,6 +1333,20 @@ const styles = StyleSheet.create({
   },
   headerBtnPressed: {
     opacity: 0.72,
+  },
+  contentNotice: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  contentNoticeText: {
+    flex: 1,
+    fontSize: 13,
+    lineHeight: 18,
   },
   progressBanner: {
     flexDirection: 'row',
@@ -1269,10 +1371,14 @@ const styles = StyleSheet.create({
   },
   cancelActiveBtn: {
     flexShrink: 0,
-    paddingHorizontal: 10,
-    paddingVertical: 5,
+    minHeight: 44,
+    minWidth: 44,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
     borderRadius: 8,
     borderWidth: StyleSheet.hairlineWidth,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   cancelActiveBtnPressed: {
     opacity: 0.78,

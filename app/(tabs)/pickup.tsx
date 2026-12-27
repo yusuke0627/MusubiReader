@@ -1,6 +1,7 @@
 import { useScrollToTop } from 'expo-router';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   FlatList,
   Pressable,
   RefreshControl,
@@ -11,6 +12,7 @@ import {
 } from 'react-native';
 import { ArticleRow } from '../../src/components/ArticleRow';
 import { MY_RSS_PACK_ID } from '../../src/domain/catalog-merge';
+import { isInterestKeywordLongEnough } from '../../src/domain/curation';
 import type { Article } from '../../src/domain/types';
 import { useOpenArticle } from '../../src/hooks/use-open-article';
 import { useAppData } from '../../src/state/app-context';
@@ -43,7 +45,9 @@ export default function PickupScreen() {
   useScrollToTop(listRef);
 
   const [keywordDraft, setKeywordDraft] = useState('');
+  const [keywordError, setKeywordError] = useState<string | null>(null);
   const [items, setItems] = useState<PickupDisplayItem[]>([]);
+  const [isLoadingItems, setIsLoadingItems] = useState(false);
   const [isPullRefreshing, setIsPullRefreshing] = useState(false);
 
   const handlePullRefresh = useCallback(async () => {
@@ -62,9 +66,16 @@ export default function PickupScreen() {
       return;
     }
     const requestId = ++loadRequestIdRef.current;
-    const matched = await listPickupArticles();
-    if (loadRequestIdRef.current === requestId) {
-      setItems(matched);
+    setIsLoadingItems(true);
+    try {
+      const matched = await listPickupArticles();
+      if (loadRequestIdRef.current === requestId) {
+        setItems(matched);
+      }
+    } finally {
+      if (loadRequestIdRef.current === requestId) {
+        setIsLoadingItems(false);
+      }
     }
   }, [isReady, initError, listPickupArticles]);
 
@@ -73,10 +84,17 @@ export default function PickupScreen() {
   }, [loadItems, dataVersion]);
 
   const handleAddKeyword = useCallback(async () => {
+    if (!isInterestKeywordLongEnough(keywordDraft)) {
+      setKeywordError('興味ワードは2文字以上で入力してください。');
+      return;
+    }
     const added = await addInterestKeyword(keywordDraft);
     if (added) {
       setKeywordDraft('');
+      setKeywordError(null);
+      return;
     }
+    setKeywordError('同じ興味ワードがすでに登録されています。');
   }, [addInterestKeyword, keywordDraft]);
 
   const handleOpenArticle = useOpenArticle();
@@ -97,96 +115,133 @@ export default function PickupScreen() {
   );
 
   const renderKeywordsHeader = () => (
-      <View
-        style={[
-          styles.keywordPanel,
-          { backgroundColor: colors.surface, borderBottomColor: colors.border },
-        ]}
-      >
-        <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
-          登録中の興味ワード（全パック横断で監視）
-        </Text>
-        <View style={styles.inputRow}>
-          <TextInput
-            testID="pickup-keyword-input"
-            value={keywordDraft}
-            onChangeText={setKeywordDraft}
-            placeholder="興味ワードを追加（例: TypeScript, AI）"
-            placeholderTextColor={colors.textMuted}
-            returnKeyType="done"
-            onSubmitEditing={() => void handleAddKeyword()}
-            style={[
-              styles.input,
-              {
-                backgroundColor: colors.background,
-                borderColor: colors.border,
-                color: colors.text,
-              },
-            ]}
-          />
-          <Pressable
-            testID="pickup-keyword-add"
-            accessibilityRole="button"
-            onPress={() => void handleAddKeyword()}
-            style={[styles.addBtn, { backgroundColor: colors.accent }]}
-          >
-            <Text style={styles.addBtnText}>追加</Text>
-          </Pressable>
-        </View>
+    <View
+      style={[
+        styles.keywordPanel,
+        { backgroundColor: colors.surface, borderBottomColor: colors.border },
+      ]}
+    >
+      <Text style={[styles.sectionLabel, { color: colors.textSecondary }]}>
+        登録中の興味ワード（全パック横断で監視）
+      </Text>
+      <View style={styles.inputRow}>
+        <TextInput
+          testID="pickup-keyword-input"
+          value={keywordDraft}
+          onChangeText={(text) => {
+            setKeywordDraft(text);
+            if (keywordError) setKeywordError(null);
+          }}
+          accessibilityLabel="興味ワードを追加"
+          placeholder="興味ワードを追加（例: TypeScript, AI）"
+          placeholderTextColor={colors.textMuted}
+          returnKeyType="done"
+          onSubmitEditing={() => void handleAddKeyword()}
+          style={[
+            styles.input,
+            {
+              backgroundColor: colors.background,
+              borderColor: colors.border,
+              color: colors.text,
+            },
+          ]}
+        />
+        <Pressable
+          testID="pickup-keyword-add"
+          accessibilityRole="button"
+          accessibilityLabel="興味ワードを追加する"
+          onPress={() => void handleAddKeyword()}
+          style={[styles.addBtn, { backgroundColor: colors.accent }]}
+        >
+          <Text style={styles.addBtnText}>追加</Text>
+        </Pressable>
+      </View>
 
-        {interestKeywords.length > 0 ? (
-          <View style={styles.chipsWrap}>
-            {interestKeywords.map((kw) => (
-              <View
-                key={kw.id}
+      {interestKeywords.length > 0 ? (
+        <View style={styles.chipsWrap}>
+          {interestKeywords.map((kw) => (
+            <View
+              key={kw.id}
+              style={[
+                styles.chip,
+                {
+                  backgroundColor: colors.accentSoft,
+                  borderColor: colors.accent,
+                },
+              ]}
+            >
+              <Text style={[styles.chipWord, { color: colors.accentText }]}>
+                {kw.word}
+              </Text>
+              <Pressable
+                testID={`pickup-keyword-delete-${kw.id}`}
+                accessibilityRole="button"
+                accessibilityLabel={`${kw.word}を削除`}
+                onPress={() => void deleteInterestKeyword(kw.id)}
                 style={[
-                  styles.chip,
-                  {
-                    backgroundColor: colors.accentSoft,
-                    borderColor: colors.accent,
-                  },
+                  styles.chipDeleteBtn,
+                  { backgroundColor: colors.surface },
                 ]}
               >
-                <Text style={[styles.chipWord, { color: colors.accentText }]}>
-                  {kw.word}
-                </Text>
-                <Pressable
-                  testID={`pickup-keyword-delete-${kw.id}`}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${kw.word}を削除`}
-                  onPress={() => void deleteInterestKeyword(kw.id)}
-                  style={[
-                    styles.chipDeleteBtn,
-                    { backgroundColor: colors.surface },
-                  ]}
+                <Text
+                  style={[styles.chipDeleteText, { color: colors.danger }]}
                 >
-                  <Text
-                    style={[styles.chipDeleteText, { color: colors.danger }]}
-                  >
-                    削除
-                  </Text>
-                </Pressable>
-              </View>
-            ))}
-          </View>
-        ) : (
-          <Text style={[styles.helperText, { color: colors.textMuted }]}>
-            興味ワードを追加すると、一致する新着記事を自動でピックアップします。
-          </Text>
-        )}
-      </View>
-  );
-
-  const renderEmpty = () => (
-    <View style={styles.emptyContainer}>
-      <Text style={[styles.emptyTitle, { color: colors.text }]}>
-        一致する記事がまだありません
-      </Text>
-      <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
-        興味ワードを登録すると、5chまとめ・Tech・マイRSSを横断して一致した記事が表示されます。
-      </Text>
+                  削除
+                </Text>
+              </Pressable>
+            </View>
+          ))}
+        </View>
+      ) : (
+        <Text style={[styles.helperText, { color: colors.textMuted }]}>
+          興味ワードを追加すると、一致する新着記事を自動でピックアップします。
+        </Text>
+      )}
+      {keywordError ? (
+        <Text
+          testID="pickup-keyword-error"
+          style={[styles.helperText, { color: colors.danger }]}
+        >
+          {keywordError}
+        </Text>
+      ) : null}
     </View>
   );
+
+  const renderEmpty = () => {
+    if (initError) {
+      return (
+        <View style={styles.emptyContainer}>
+          <Text style={[styles.emptyTitle, { color: colors.danger }]}>
+            データの読み込みに失敗しました
+          </Text>
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+            {initError}
+          </Text>
+        </View>
+      );
+    }
+    if (!isReady || isLoadingItems) {
+      return (
+        <View style={styles.emptyContainer}>
+          <ActivityIndicator color={colors.accent} />
+          <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+            記事を読み込み中です…
+          </Text>
+        </View>
+      );
+    }
+    return (
+      <View style={styles.emptyContainer}>
+        <Text style={[styles.emptyTitle, { color: colors.text }]}>
+          一致する記事がまだありません
+        </Text>
+        <Text style={[styles.emptyText, { color: colors.textSecondary }]}>
+          興味ワードを登録すると、5chまとめ・Tech・マイRSSを横断して一致した記事が表示されます。
+        </Text>
+      </View>
+    );
+  };
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
@@ -225,7 +280,7 @@ export default function PickupScreen() {
               onPress={handleOpenArticle}
               onToggleSave={handleToggleSave}
               onToggleRead={(target) =>
-                void toggleArticleRead(target.id, !target.isRead)
+                void toggleArticleRead(target.id, !target.isRead, target.category)
               }
               onMuteSite={handleMuteSite}
             />
@@ -240,26 +295,6 @@ export default function PickupScreen() {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
-  },
-  segmentBar: {
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-    borderBottomWidth: StyleSheet.hairlineWidth,
-  },
-  segmentTrack: {
-    flexDirection: 'row',
-    borderRadius: 10,
-    padding: 3,
-  },
-  segmentTab: {
-    flex: 1,
-    paddingVertical: 7,
-    borderRadius: 8,
-    alignItems: 'center',
-  },
-  segmentText: {
-    fontSize: 14,
-    fontWeight: '600',
   },
   keywordPanel: {
     paddingHorizontal: 16,

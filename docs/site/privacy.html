@@ -93,7 +93,7 @@
     <a class="back" href="./index.html">&larr; MusubiReader トップへ戻る</a>
     <article class="card">
       <h1>プライバシーポリシー</h1>
-      <p class="updated">最終更新日: 2026年11月23日</p>
+      <p class="updated">最終更新日: 2026年12月27日</p>
 
       <p>
         MusubiReader（以下「本アプリ」）は、利用者のプライバシーを最大限に尊重し、個人情報を一切収集しないオンデバイス設計を採用しています。本ポリシーでは、本アプリにおけるデータの取り扱いについて説明します。
@@ -108,10 +108,11 @@
       <p>以下のデータはすべてお使いの端末内（ローカルストレージおよび SQLite データベース）にのみ保存され、開発者や第三者のサーバーへ送信されることはありません。</p>
       <ul>
         <li>有効化しているプリセットパック・カスタム RSS フィードの設定</li>
-        <li>取得した記事のメタデータ、既読・未読状態、ブックマーク</li>
+        <li>取得した記事のメタデータ、既読・未読状態、閲覧履歴、ブックマークおよびフォルダ</li>
         <li>注目キーワード・NG ワード・サイトミュート設定</li>
         <li>Wi-Fi 事前ダウンロードで保存された記事キャッシュ（HTML・画像）</li>
-        <li>広告ブロック件数の累計およびダウンロード件数設定</li>
+        <li>広告ブロック件数の累計、ダウンロード件数、リーダー表示・翻訳・自動スクロールなどの設定</li>
+        <li>利用者が学習した広告ブロックルール（ドメインおよび非表示セレクタ）</li>
       </ul>
       <p>
         キャッシュはアプリ内の「ソース・設定」画面からいつでも削除でき、アプリをアンインストールすることで端末内の全データが削除されます。
@@ -122,6 +123,8 @@
       <ul>
         <li><strong>RSS / Atom フィードおよび記事ページの取得:</strong> 利用者が購読・閲覧する各Webサイトへ直接アクセスします。各外部サイトにおけるデータの取り扱いは、それぞれのサイトのプライバシーポリシーに従います。</li>
         <li><strong>プリセットカタログおよび広告ブロックルールの取得:</strong> GitHub Pages 上の静的 JSON ファイルを取得するために接続します。この通信に個人を特定する情報は含まれません。</li>
+        <li><strong>アプリ更新の確認:</strong> Expo Updates により、UI改善や不具合修正のための更新有無を確認する場合があります。閲覧履歴や購読内容は送信しません。</li>
+        <li><strong>記事の翻訳:</strong> 対応端末では Apple の Translation フレームワークを用い、翻訳処理は端末内で行います。</li>
       </ul>
 
       <h2>4. 第三者による分析・広告 SDK</h2>
@@ -147,7 +150,7 @@
       <section class="en-summary" lang="en">
         <h2>Privacy Policy Summary (English)</h2>
         <p>
-          MusubiReader does not collect, store, or share any personal data. No account is required, and no third-party analytics, tracking, or advertising SDKs are included. All subscriptions, bookmarks, keywords, reading history, and offline article caches remain strictly on your device. Network requests are made directly to the RSS feeds and web pages you choose to read, plus static catalog and content-blocking rule files hosted on GitHub Pages.
+          MusubiReader does not collect, store, or share any personal data. No account is required, and no third-party analytics, tracking, or advertising SDKs are included. All subscriptions, bookmarks, keywords, reading history, learned ad-block rules, and offline article caches remain strictly on your device. Network requests are made directly to the RSS feeds and web pages you choose to read, plus static catalog and content-blocking rule files hosted on GitHub Pages. The app may also contact Expo Updates to check for UI and bug-fix updates. Translation, when available, runs on-device.
         </p>
       </section>
     </article>

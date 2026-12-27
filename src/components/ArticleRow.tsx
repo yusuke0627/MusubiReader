@@ -195,6 +195,9 @@ export const ArticleRow = React.memo(function ArticleRow({
         >
       <Pressable
         testID={`article-row-${article.id}`}
+        accessibilityRole="button"
+        accessibilityLabel={`${article.title}、${article.siteName}、${article.isRead ? '既読' : '未読'}`}
+        accessibilityHint="タップで記事を開きます。長押しでメニューを表示します。"
         onPress={() => onPress(article)}
         onLongPress={() => setMenuOpen((prev) => !prev)}
         style={({ pressed }) => [
@@ -245,7 +248,7 @@ export const ArticleRow = React.memo(function ArticleRow({
           numberOfLines={2}
           style={[
             styles.title,
-            { color: article.isRead ? colors.textMuted : colors.text },
+            { color: article.isRead ? colors.textSecondary : colors.text },
           ]}
         >
           {article.title}

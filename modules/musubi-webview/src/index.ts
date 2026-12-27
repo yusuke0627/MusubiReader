@@ -20,13 +20,8 @@ export {
 
 export const DEFAULT_ADBLOCK_RULES_JSON: string = JSON.stringify(defaultRules);
 
-const VALID_ACTION_TYPES = new Set([
-  'block',
-  'block-cookies',
-  'css-display-none',
-  'ignore-previous-rules',
-  'make-https',
-]);
+const VALID_ACTION_TYPES = new Set(['block', 'css-display-none']);
+const MAX_REMOTE_ADBLOCK_RULES = 500;
 
 interface ContentRuleLike {
   trigger?: {
@@ -88,7 +83,11 @@ export function resolveAdBlockRules(remoteJson: string | null): ResolvedAdBlockR
 
   try {
     const parsed: unknown = JSON.parse(remoteJson);
-    if (!Array.isArray(parsed) || parsed.length === 0) {
+    if (
+      !Array.isArray(parsed) ||
+      parsed.length === 0 ||
+      parsed.length > MAX_REMOTE_ADBLOCK_RULES
+    ) {
       return { json: DEFAULT_ADBLOCK_RULES_JSON, usedFallback: true };
     }
     if (!parsed.every(isValidContentRule)) {

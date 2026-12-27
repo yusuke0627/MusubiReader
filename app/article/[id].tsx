@@ -21,7 +21,11 @@ import {
   type MusubiWebViewReaderModeEvent,
   type MusubiWebViewTranslationEvent,
 } from '../../modules/musubi-webview/src';
-import { getCustomHideSelectorsForUrl } from '../../src/domain/adblock-rules';
+import {
+  getCustomHideSelectorsForUrl,
+  normalizeAdBlockDomain,
+} from '../../src/domain/adblock-rules';
+import { isPrefetchCachePath } from '../../src/services/prefetch-service';
 import { useColorScheme } from '@/components/useColorScheme';
 import {
   READER_FONT_SIZE_OPTIONS,
@@ -119,7 +123,8 @@ export default function ArticleReaderScreen() {
     () =>
       customAdBlockRules
         .filter((rule) => rule.ruleType === 'domain')
-        .map((rule) => rule.pattern),
+        .map((rule) => normalizeAdBlockDomain(rule.pattern))
+        .filter((domain): domain is string => Boolean(domain)),
     [customAdBlockRules]
   );
 
@@ -350,7 +355,11 @@ export default function ArticleReaderScreen() {
           return;
         }
         setArticle(loadedArticle);
-        setOfflineHtmlPath(cacheEntry?.localPath ?? null);
+        setOfflineHtmlPath(
+          isPrefetchCachePath(cacheEntry?.localPath)
+            ? cacheEntry?.localPath ?? null
+            : null
+        );
         setIsLoadingArticle(false);
 
         if (loadedArticle && recordedArticleIdRef.current !== loadedArticle.id) {
@@ -416,7 +425,7 @@ export default function ArticleReaderScreen() {
     try {
       await Share.share({
         title: article.title,
-        message: article.title,
+        message: `${article.title}\n${article.url}`,
         url: article.url,
       });
     } catch {
@@ -807,7 +816,7 @@ export default function ArticleReaderScreen() {
           ]}
         >
           <Text style={[styles.statusBannerText, { color: colors.danger }]}>
-            ページの読み込みに失敗しました（{loadError}）
+            ページの読み込みに失敗しました。通信状態を確認するか、Safariで開いてください。
           </Text>
         </View>
       ) : null}

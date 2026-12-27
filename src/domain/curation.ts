@@ -8,6 +8,28 @@ export function normalizeText(input: string): string {
   return input.normalize('NFKC').toLowerCase().trim();
 }
 
+export const MIN_INTEREST_KEYWORD_LENGTH = 2;
+
+const ASCII_KEYWORD_PATTERN = /^[a-z0-9][a-z0-9+.#-]*$/;
+
+export function isInterestKeywordLongEnough(word: string): boolean {
+  return normalizeText(word).length >= MIN_INTEREST_KEYWORD_LENGTH;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function fieldContainsKeyword(field: string, normalizedWord: string): boolean {
+  if (ASCII_KEYWORD_PATTERN.test(normalizedWord)) {
+    const pattern = new RegExp(
+      `(?:^|[^a-z0-9])${escapeRegExp(normalizedWord)}(?:$|[^a-z0-9])`
+    );
+    return pattern.test(field);
+  }
+  return field.includes(normalizedWord);
+}
+
 function extractSearchableFields(
   article: Pick<Article, 'title' | 'summary' | 'tags'>
 ): string[] {
@@ -25,7 +47,9 @@ function fieldsContainNormalizedWord(
   if (normalizedWord.length === 0) {
     return false;
   }
-  return normalizedFields.some((field) => field.includes(normalizedWord));
+  return normalizedFields.some((field) =>
+    fieldContainsKeyword(field, normalizedWord)
+  );
 }
 
 /**
@@ -49,7 +73,10 @@ export function matchInterestKeywords(
     }
 
     const normalizedWord = normalizeText(keyword.word);
-    if (normalizedWord.length === 0 || seenNormalized.has(normalizedWord)) {
+    if (
+      normalizedWord.length < MIN_INTEREST_KEYWORD_LENGTH ||
+      seenNormalized.has(normalizedWord)
+    ) {
       continue;
     }
 

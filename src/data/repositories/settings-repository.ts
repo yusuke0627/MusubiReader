@@ -32,6 +32,7 @@ const READER_MODE_ENABLED_KEY = 'reader_mode_enabled';
 const AUTO_SCROLL_ENABLED_KEY = 'auto_scroll_enabled';
 const AUTO_SCROLL_SPEED_INDEX_KEY = 'auto_scroll_speed_index';
 const WEBVIEW_DARK_MODE_KEY = 'webview_dark_mode';
+const CONTENT_NOTICE_ACKNOWLEDGED_KEY = 'content_notice_acknowledged';
 export const DEFAULT_USER_PREFETCH_BATCH_SIZE = 20;
 export const PREFETCH_BATCH_SIZE_OPTIONS = [10, 20, 30, 50, 100] as const;
 const MIN_PREFETCH_BATCH_SIZE = 1;
@@ -491,6 +492,29 @@ export class SettingsRepository {
       [WEBVIEW_DARK_MODE_KEY, normalized, updatedAt]
     );
     return normalized;
+  }
+
+  async getContentNoticeAcknowledged(): Promise<boolean> {
+    const row = await this.db.getFirstAsync<{ value: string }>(
+      'SELECT value FROM app_preferences WHERE key = ?',
+      [CONTENT_NOTICE_ACKNOWLEDGED_KEY]
+    );
+    return row?.value === '1';
+  }
+
+  async setContentNoticeAcknowledged(
+    acknowledged: boolean,
+    updatedAt: number = Date.now()
+  ): Promise<boolean> {
+    await this.db.runAsync(
+      `INSERT INTO app_preferences (key, value, updated_at)
+       VALUES (?, ?, ?)
+       ON CONFLICT(key) DO UPDATE SET
+         value = excluded.value,
+         updated_at = excluded.updated_at`,
+      [CONTENT_NOTICE_ACKNOWLEDGED_KEY, acknowledged ? '1' : '0', updatedAt]
+    );
+    return acknowledged;
   }
 
   // --- custom_adblock_rules ---

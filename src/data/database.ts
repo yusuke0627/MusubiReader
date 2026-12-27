@@ -30,7 +30,7 @@ export interface SQLiteDatabaseLike {
 }
 
 export const DEFAULT_DATABASE_NAME = 'musubireader.db';
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 const MIGRATION_V1_SQL = `
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -193,10 +193,12 @@ export async function runMigrations(db: SQLiteDatabaseLike): Promise<void> {
         'ALTER TABLE articles ADD COLUMN bookmark_folder_id TEXT;'
       );
     }
-    await db.runAsync(
-      'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
-      [SCHEMA_VERSION, Date.now()]
-    );
+    for (let version = 1; version <= SCHEMA_VERSION; version += 1) {
+      await db.runAsync(
+        'INSERT OR IGNORE INTO schema_migrations (version, applied_at) VALUES (?, ?)',
+        [version, Date.now()]
+      );
+    }
   });
 }
 

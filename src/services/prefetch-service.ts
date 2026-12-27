@@ -110,6 +110,18 @@ export function getArticlePrefetchDir(
   return `${normalizeBaseDir(cacheDirectory)}${PREFETCH_DIR_NAME}/${safePathSegment(articleId)}/`;
 }
 
+export function isPrefetchCachePath(localPath: string | null | undefined): boolean {
+  if (!localPath) {
+    return false;
+  }
+  const normalized = localPath.replace(/\\/g, '/');
+  return (
+    normalized.includes(`/${PREFETCH_DIR_NAME}/`) &&
+    !normalized.includes('/../') &&
+    !normalized.endsWith('/..')
+  );
+}
+
 const IMG_TAG_REGEX = /<img\b[^>]*>/gi;
 const META_TAG_REGEX = /<meta\b[^>]*>/gi;
 const BASE_TAG_REGEX = /<base\b[^>]*>/gi;
@@ -367,20 +379,28 @@ export function rewriteCachedHtmlWithStats(
   // Remove <base> tags so relative local filenames (`img-0.*`) resolve inside the cache folder.
   updated = updated.replace(BASE_TAG_REGEX, '');
 
-  // Strip external scripts and iframes so cached local HTML renders immediately without slow network stalls.
+  // Strip active content so cached local HTML renders immediately without executing page scripts.
   let blockedCount = 0;
-  updated = updated.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, () => {
-    blockedCount += 1;
-    return '';
-  });
-  updated = updated.replace(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi, () => {
-    blockedCount += 1;
-    return '';
-  });
-  updated = updated.replace(/<iframe\b[^>]*\/?>/gi, () => {
-    blockedCount += 1;
-    return '';
-  });
+  const stripAndCount = (pattern: RegExp) => {
+    updated = updated.replace(pattern, () => {
+      blockedCount += 1;
+      return '';
+    });
+  };
+  stripAndCount(/<script\b[^>]*>[\s\S]*?<\/script>/gi);
+  stripAndCount(/<iframe\b[^>]*>[\s\S]*?<\/iframe>/gi);
+  stripAndCount(/<iframe\b[^>]*\/?>/gi);
+  stripAndCount(/<object\b[^>]*>[\s\S]*?<\/object>/gi);
+  stripAndCount(/<embed\b[^>]*\/?>/gi);
+  stripAndCount(/<meta\b[^>]*http-equiv\s*=\s*["']?refresh["']?[^>]*>/gi);
+  updated = updated.replace(
+    /\son[a-z]+\s*=\s*("[^"]*"|'[^']*'|[^\s>]+)/gi,
+    ''
+  );
+  updated = updated.replace(
+    /\s(href|src)\s*=\s*(['"]?)\s*javascript:[^'"\s>]*/gi,
+    ' $1=$2'
+  );
 
   let hasCharsetMeta = false;
   let hasViewportMeta = false;
