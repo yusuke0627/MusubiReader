@@ -1,4 +1,4 @@
-import { Stack, useLocalSearchParams, useRouter } from 'expo-router';
+import { Stack, useLocalSearchParams, useRouter, type Href } from 'expo-router';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
@@ -33,7 +33,12 @@ import {
   type WebViewDarkModePreference,
 } from '../../src/data/repositories/settings-repository';
 import type { Article } from '../../src/domain/types';
+import { useArticleNavigationPosition } from '../../src/hooks/use-article-navigation-position';
 import { useAppData } from '../../src/state/app-context';
+import {
+  releaseArticleNavigationSequence,
+  retainArticleNavigationSequence,
+} from '../../src/state/article-navigation-sequence';
 import { useThemeColors } from '../../src/theme/tokens';
 import { perfLog, perfSpan } from '../../src/utils/perf-logger';
 
@@ -54,6 +59,7 @@ export default function ArticleReaderScreen() {
   const router = useRouter();
   const params = useLocalSearchParams<{ id?: string | string[] }>();
   const articleId = normalizeParamId(params.id);
+  const navigationPosition = useArticleNavigationPosition(articleId);
   const colorScheme = useColorScheme();
   const colors = useThemeColors();
   const insets = useSafeAreaInsets();
@@ -389,9 +395,32 @@ export default function ArticleReaderScreen() {
     recordArticleRead,
   ]);
 
+  useEffect(() => {
+    retainArticleNavigationSequence();
+    return () => {
+      releaseArticleNavigationSequence();
+    };
+  }, []);
+
   const handleBack = useCallback(() => {
     router.back();
   }, [router]);
+
+  const canMoveArticles =
+    Boolean(navigationPosition) &&
+    !isLoadingArticle &&
+    !isLoadingWebView &&
+    !adPickerEnabled;
+
+  const handleMoveArticle = useCallback(
+    (targetId: string | null) => {
+      if (!targetId || !canMoveArticles) {
+        return;
+      }
+      router.replace(`/article/${targetId}` as Href);
+    },
+    [canMoveArticles, router]
+  );
 
   const handleToggleSave = useCallback(async () => {
     if (!article || isTogglingSave) {
@@ -482,6 +511,61 @@ export default function ArticleReaderScreen() {
     },
     [recordBlockedAds]
   );
+
+  const renderHeaderNavigation = () => {
+    if (!navigationPosition) {
+      return null;
+    }
+    const previousDisabled =
+      !canMoveArticles || !navigationPosition.previousId;
+    const nextDisabled = !canMoveArticles || !navigationPosition.nextId;
+    return (
+      <View style={styles.headerNavGroup}>
+        <Pressable
+          testID="reader-prev-article"
+          accessibilityRole="button"
+          accessibilityLabel="前の記事"
+          accessibilityState={{ disabled: previousDisabled }}
+          disabled={previousDisabled}
+          onPress={() => handleMoveArticle(navigationPosition.previousId)}
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.headerNavBtn,
+            previousDisabled ? styles.headerNavBtnDisabled : undefined,
+            pressed && !previousDisabled
+              ? styles.headerDarkModeBtnPressed
+              : undefined,
+          ]}
+        >
+          <Text style={[styles.headerNavBtnText, { color: colors.text }]}>‹</Text>
+        </Pressable>
+        <Text
+          testID="reader-article-position"
+          style={[styles.headerNavPosition, { color: colors.textSecondary }]}
+        >
+          {navigationPosition.index + 1} / {navigationPosition.total}
+        </Text>
+        <Pressable
+          testID="reader-next-article"
+          accessibilityRole="button"
+          accessibilityLabel="次の記事"
+          accessibilityState={{ disabled: nextDisabled }}
+          disabled={nextDisabled}
+          onPress={() => handleMoveArticle(navigationPosition.nextId)}
+          hitSlop={6}
+          style={({ pressed }) => [
+            styles.headerNavBtn,
+            nextDisabled ? styles.headerNavBtnDisabled : undefined,
+            pressed && !nextDisabled
+              ? styles.headerDarkModeBtnPressed
+              : undefined,
+          ]}
+        >
+          <Text style={[styles.headerNavBtnText, { color: colors.text }]}>›</Text>
+        </Pressable>
+      </View>
+    );
+  };
 
   const renderToolbar = (showArticleActions: boolean) => (
     <View
@@ -595,7 +679,13 @@ export default function ArticleReaderScreen() {
   if (!isReady || isLoadingArticle) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <Stack.Screen options={{ title: '記事', headerBackTitle: '戻る' }} />
+        <Stack.Screen
+          options={{
+            title: '記事',
+            headerBackTitle: '戻る',
+            headerRight: () => renderHeaderNavigation(),
+          }}
+        />
         <View style={styles.centerBox}>
           <ActivityIndicator color={colors.accent} />
           <Text style={[styles.centerText, { color: colors.textSecondary }]}>
@@ -610,7 +700,13 @@ export default function ArticleReaderScreen() {
   if (initError) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <Stack.Screen options={{ title: '記事', headerBackTitle: '戻る' }} />
+        <Stack.Screen
+          options={{
+            title: '記事',
+            headerBackTitle: '戻る',
+            headerRight: () => renderHeaderNavigation(),
+          }}
+        />
         <View style={styles.centerBox}>
           <Text style={[styles.centerTitle, { color: colors.danger }]}>
             データの読み込みに失敗しました
@@ -627,7 +723,13 @@ export default function ArticleReaderScreen() {
   if (!article) {
     return (
       <View style={[styles.container, { backgroundColor: colors.background }]}>
-        <Stack.Screen options={{ title: '記事', headerBackTitle: '戻る' }} />
+        <Stack.Screen
+          options={{
+            title: '記事',
+            headerBackTitle: '戻る',
+            headerRight: () => renderHeaderNavigation(),
+          }}
+        />
         <View testID="reader-missing-article" style={styles.centerBox}>
           <Text style={[styles.centerTitle, { color: colors.text }]}>
             記事が見つかりませんでした
@@ -651,31 +753,34 @@ export default function ArticleReaderScreen() {
           headerStyle: { backgroundColor: colors.surface },
           headerTintColor: colors.text,
           headerRight: () => (
-            <Pressable
-              testID="reader-dark-mode-toggle"
-              accessibilityRole="button"
-              accessibilityLabel={`夜間ダークモード切替（現在: ${darkModeButtonLabel}）`}
-              onPress={handleCycleWebViewDarkMode}
-              hitSlop={8}
-              style={({ pressed }) => [
-                styles.headerDarkModeBtn,
-                pressed ? styles.headerDarkModeBtnPressed : undefined,
-              ]}
-            >
-              <Text
-                numberOfLines={1}
-                style={[
-                  styles.headerDarkModeText,
-                  {
-                    color: effectiveDarkMode
-                      ? colors.accent
-                      : colors.textSecondary,
-                  },
+            <View style={styles.headerRight}>
+              {renderHeaderNavigation()}
+              <Pressable
+                testID="reader-dark-mode-toggle"
+                accessibilityRole="button"
+                accessibilityLabel={`夜間ダークモード切替（現在: ${darkModeButtonLabel}）`}
+                onPress={handleCycleWebViewDarkMode}
+                hitSlop={8}
+                style={({ pressed }) => [
+                  styles.headerDarkModeBtn,
+                  pressed ? styles.headerDarkModeBtnPressed : undefined,
                 ]}
               >
-                {darkModeButtonLabel}
-              </Text>
-            </Pressable>
+                <Text
+                  numberOfLines={1}
+                  style={[
+                    styles.headerDarkModeText,
+                    {
+                      color: effectiveDarkMode
+                        ? colors.accent
+                        : colors.textSecondary,
+                    },
+                  ]}
+                >
+                  {darkModeButtonLabel}
+                </Text>
+              </Pressable>
+            </View>
           ),
         }}
       />
@@ -1402,6 +1507,35 @@ const styles = StyleSheet.create({
     width: StyleSheet.hairlineWidth,
     height: 16,
     marginHorizontal: 4,
+  },
+  headerRight: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 2,
+  },
+  headerNavGroup: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  headerNavBtn: {
+    minWidth: 44,
+    minHeight: 44,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  headerNavBtnDisabled: {
+    opacity: 0.35,
+  },
+  headerNavBtnText: {
+    fontSize: 28,
+    fontWeight: '600',
+    lineHeight: 32,
+  },
+  headerNavPosition: {
+    minWidth: 44,
+    fontSize: 12,
+    fontWeight: '700',
+    textAlign: 'center',
   },
   headerDarkModeBtn: {
     minHeight: 32,

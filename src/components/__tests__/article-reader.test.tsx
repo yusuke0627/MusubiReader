@@ -8,17 +8,23 @@ import { CatalogRepository } from '../../data/repositories/catalog-repository';
 import { SettingsRepository } from '../../data/repositories/settings-repository';
 import type { Article } from '../../domain/types';
 import { AppDataProvider, type AppRuntimeOverrides } from '../../state/app-context';
+import {
+  clearArticleNavigationSequence,
+  setArticleNavigationSequence,
+} from '../../state/article-navigation-sequence';
 
 (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
 
 const mockBack = jest.fn();
 const mockPush = jest.fn();
+const mockReplace = jest.fn();
 let mockRouteParams: { id?: string | string[] } = { id: 'art-1' };
 
 jest.mock('expo-router', () => ({
   useRouter: () => ({
     back: mockBack,
     push: mockPush,
+    replace: mockReplace,
   }),
   useLocalSearchParams: () => mockRouteParams,
   Stack: Object.assign(
@@ -273,6 +279,9 @@ describe('ArticleReaderScreen', () => {
     jest.clearAllMocks();
     capturedWebViewProps = null;
     mockRouteParams = { id: 'art-1' };
+    act(() => {
+      clearArticleNavigationSequence();
+    });
   });
 
   test('loads article + prefetched HTML path, compiles ad-block rules, and records read history on open', async () => {
@@ -1130,6 +1139,134 @@ describe('ArticleReaderScreen', () => {
     );
     expect(lastCompiledJson).toContain('sneaky-ad\\\\.net');
     expect(lastCompiledJson).toContain('div.sneaky-ad-box');
+
+    await act(async () => {
+      root.unmount();
+    });
+    close();
+  });
+
+  test('hides previous/next controls when the article was opened without a list sequence', async () => {
+    const { articleRepo, runtime, close } = await setupHarness();
+    await articleRepo.upsertArticles([makeSampleArticle({ id: 'art-1' })]);
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(queryByTestId(root.container, 'reader-prev-article')).toBeNull();
+    expect(queryByTestId(root.container, 'reader-next-article')).toBeNull();
+    expect(queryByTestId(root.container, 'reader-article-position')).toBeNull();
+
+    await act(async () => {
+      root.unmount();
+    });
+    close();
+  });
+
+  test('moves to the next article in the frozen list order and records it as read', async () => {
+    const { articleRepo, runtime, close } = await setupHarness();
+    await articleRepo.upsertArticles([
+      makeSampleArticle({ id: 'art-1', title: '1本目' }),
+      makeSampleArticle({
+        id: 'art-2',
+        title: '2本目',
+        url: 'https://example.com/articles/second',
+      }),
+    ]);
+    setArticleNavigationSequence(['art-1', 'art-2']);
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-article-position'))
+    ).toMatch(/1\s*\/\s*2/);
+    expect(
+      findByTestId(root.container, 'reader-prev-article').props.accessibilityState
+        ?.disabled
+    ).toBe(true);
+
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-next-article'));
+    });
+    expect(mockReplace).toHaveBeenCalledWith('/article/art-2');
+
+    mockRouteParams = { id: 'art-2' };
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    expect(
+      extractAllText(findByTestId(root.container, 'reader-article-position'))
+    ).toMatch(/2\s*\/\s*2/);
+    expect(
+      findByTestId(root.container, 'reader-next-article').props.accessibilityState
+        ?.disabled
+    ).toBe(true);
+    expect((await articleRepo.getById('art-2'))?.isRead).toBe(true);
+
+    await act(async () => {
+      root.unmount();
+    });
+    close();
+  });
+
+  test('disables previous/next while ad picker mode is active', async () => {
+    const { articleRepo, runtime, close } = await setupHarness();
+    await articleRepo.upsertArticles([
+      makeSampleArticle({ id: 'art-1' }),
+      makeSampleArticle({
+        id: 'art-2',
+        url: 'https://example.com/articles/second',
+      }),
+    ]);
+    setArticleNavigationSequence(['art-1', 'art-2']);
+
+    const root = createRoot();
+    await act(async () => {
+      root.render(
+        <AppDataProvider runtime={runtime}>
+          <ArticleReaderScreen />
+        </AppDataProvider>
+      );
+    });
+    await flushEffects();
+    await flushEffects();
+
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-adpicker-toggle'));
+    });
+    expect(
+      findByTestId(root.container, 'reader-next-article').props.accessibilityState
+        ?.disabled
+    ).toBe(true);
+
+    await act(async () => {
+      pressNode(findByTestId(root.container, 'reader-next-article'));
+    });
+    expect(mockReplace).not.toHaveBeenCalled();
 
     await act(async () => {
       root.unmount();
