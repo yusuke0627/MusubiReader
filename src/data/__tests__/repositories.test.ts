@@ -379,6 +379,90 @@ describe('CatalogRepository', () => {
     }
   });
 
+  test('repairs unreachable preset feeds from a stale remote catalog and keeps a later rssUrl', async () => {
+    const { adapter, raw } = createInMemorySQLiteAdapter();
+    try {
+      const db = await openDatabase(adapter);
+      const catalogRepo = new CatalogRepository(db);
+      await catalogRepo.getEffectiveCatalog();
+
+      const staleCatalog: RemoteCatalog = {
+        ...defaultPacks,
+        updatedAt: '2026-11-26T04:35:00Z',
+        packs: defaultPacks.packs.map((pack) =>
+          pack.packId === 'matome-5ch'
+            ? {
+                ...pack,
+                feeds: [
+                  ...pack.feeds.map((feed) =>
+                    feed.siteId === 'it-sokuhou'
+                      ? {
+                          ...feed,
+                          rssUrl: 'https://blog.livedoor.jp/itsoku/index.rdf',
+                        }
+                      : feed.siteId === 'nwknews'
+                        ? {
+                            ...feed,
+                            rssUrl: 'https://blog.livedoor.jp/nwknews/index.rdf',
+                          }
+                        : feed
+                  ),
+                  {
+                    packId: 'matome-5ch',
+                    siteId: 'himasoku',
+                    name: '暇人速報',
+                    rssUrl: 'https://himasoku.com/index.rdf',
+                    category: 'ニュース・雑談',
+                    deprecated: false,
+                  },
+                  {
+                    packId: 'matome-5ch',
+                    siteId: 'kinisoku',
+                    name: 'キニ速',
+                    rssUrl: 'https://blog.livedoor.jp/kinisoku/index.rdf',
+                    category: 'ライフスタイル',
+                    deprecated: false,
+                  },
+                ],
+              }
+            : pack
+        ),
+      };
+
+      const staleFetcher = (async () => ({
+        ok: true,
+        status: 200,
+        json: async () => staleCatalog,
+      })) as unknown as typeof fetch;
+
+      await catalogRepo.refreshFromRemote(
+        'https://catalog.example.com/packs.json',
+        staleFetcher
+      );
+
+      const repaired = await catalogRepo.getResolvedFeeds();
+      expect(repaired.find((feed) => feed.siteId === 'himasoku')).toBeUndefined();
+      expect(repaired.find((feed) => feed.siteId === 'kinisoku')).toBeUndefined();
+      expect(repaired.find((feed) => feed.siteId === 'it-sokuhou')?.rssUrl).toBe(
+        'https://itsoku.org/index.rdf'
+      );
+      expect(repaired.find((feed) => feed.siteId === 'nwknews')?.rssUrl).toBe(
+        'https://nwknews.jp/index.rdf'
+      );
+
+      await db.runAsync(
+        'UPDATE remote_feeds SET rss_url = ? WHERE site_id = ?',
+        ['https://blog.livedoor.jp/itsoku/index.rdf', 'it-sokuhou']
+      );
+      const storedRepair = await catalogRepo.getResolvedFeeds();
+      expect(
+        storedRepair.find((feed) => feed.siteId === 'it-sokuhou')?.rssUrl
+      ).toBe('https://itsoku.org/index.rdf');
+    } finally {
+      raw.close();
+    }
+  });
+
   test('omits deprecated remote feeds after catalog refresh', async () => {
     const { adapter, raw } = createInMemorySQLiteAdapter();
     try {

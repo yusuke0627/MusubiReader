@@ -2043,6 +2043,7 @@ describe('MusubiReader UI smoke tests', () => {
       syncFn: async () => ({
         fetchedFeeds: 0,
         failedFeeds: 3,
+        failedFeedNames: ['IT速報', '暇人速報', 'キニ速'],
         newArticles: 0,
         newKeywordMatches: [],
       }),
@@ -2071,7 +2072,7 @@ describe('MusubiReader UI smoke tests', () => {
 
     expect(findByTestId(root.container, 'home-sync-error-banner')).toBeDefined();
     expect(extractAllText(root.container)).toContain(
-      'フィードを取得できませんでした'
+      'フィードを取得できませんでした: IT速報、暇人速報、キニ速'
     );
 
     await act(async () => {

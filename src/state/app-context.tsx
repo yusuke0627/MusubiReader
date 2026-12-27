@@ -25,6 +25,7 @@ import {
   normalizeAdBlockDomain,
 } from '../domain/adblock-rules';
 import { isInterestKeywordLongEnough } from '../domain/curation';
+import { formatSyncErrorMessage } from '../domain/sync-error-message';
 import type { PrefetchCandidateOptions } from '../domain/purge-policy';
 import type {
   Article,
@@ -532,17 +533,7 @@ export function AppDataProvider({
           !controller.signal.aborted
         ) {
           setLastSyncResult(result);
-          if (result.fetchedFeeds === 0 && result.failedFeeds > 0) {
-            setLastSyncError(
-              'フィードを取得できませんでした。通信状態を確認して再度お試しください。'
-            );
-          } else if (result.failedFeeds > 0) {
-            setLastSyncError(
-              `${result.failedFeeds}件のフィードを取得できませんでした。`
-            );
-          } else {
-            setLastSyncError(null);
-          }
+          setLastSyncError(formatSyncErrorMessage(result));
         }
         return result;
       } catch {

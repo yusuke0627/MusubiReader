@@ -29,6 +29,14 @@ test('bundled catalog has schemaVersion 1, musubi-official pack, matome-5ch pack
   expect(matome).toBeDefined();
   expect(matome?.defaultEnabled).toBe(true);
   expect(matome?.feeds.length).toBeGreaterThanOrEqual(5);
+  expect(matome?.feeds.some((feed) => feed.siteId === 'himasoku')).toBe(false);
+  expect(matome?.feeds.some((feed) => feed.siteId === 'kinisoku')).toBe(false);
+  expect(
+    matome?.feeds.find((feed) => feed.siteId === 'it-sokuhou')?.rssUrl
+  ).toBe('https://itsoku.org/index.rdf');
+  expect(matome?.feeds.find((feed) => feed.siteId === 'nwknews')?.rssUrl).toBe(
+    'https://nwknews.jp/index.rdf'
+  );
 
   const techJp = defaultPacks.packs.find((p) => p.packId === 'tech-jp');
   expect(techJp).toBeDefined();
@@ -45,7 +53,7 @@ test('bundled catalog has schemaVersion 1, musubi-official pack, matome-5ch pack
       expect(feed.packId).toBe(pack.packId);
       expect(typeof feed.siteId).toBe('string');
       expect(typeof feed.name).toBe('string');
-      expect(feed.rssUrl).toMatch(/^https?:\/\//);
+      expect(feed.rssUrl).toMatch(/^https:\/\//);
       expect(typeof feed.category).toBe('string');
       expect(feed.deprecated).toBe(false);
     }
