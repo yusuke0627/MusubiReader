@@ -379,6 +379,7 @@ describe('syncAllFeeds', () => {
     ]);
     expect(firstResult.fetchedFeeds).toBe(1);
     expect(firstResult.failedFeeds).toBe(1);
+    expect(firstResult.failedFeedNames).toEqual(['Broken Feed']);
     expect(firstResult.newArticles).toBe(3);
     expect(firstResult.newKeywordMatches.map((a) => a.title)).toEqual([
       'Rust 2.0 がリリースされました',
@@ -1215,6 +1216,7 @@ describe('background-tasks', () => {
       executeBackgroundSyncTask(async () => ({
         fetchedFeeds: 1,
         failedFeeds: 0,
+        failedFeedNames: [],
         newArticles: 2,
         newKeywordMatches: [],
       }))

@@ -1,4 +1,5 @@
 import defaultPacksJson from '../../../assets/catalog/default-packs.json';
+import { repairKnownUnreachableCatalogFeeds } from '../../domain/catalog-feed-repair';
 import {
   resolveActiveFeeds,
   validateRemoteCatalog,
@@ -63,7 +64,7 @@ export class CatalogRepository {
   async getEffectiveCatalog(): Promise<RemoteCatalog> {
     const existing = await this.readStoredCatalog();
     if (existing) {
-      return existing;
+      return this.persistRepairIfNeeded(existing);
     }
 
     const fallback = getBundledDefaultCatalog();
@@ -91,15 +92,27 @@ export class CatalogRepository {
         throw new Error('Invalid remote catalog schema');
       }
 
-      await this.saveCatalog(validated);
+      await this.saveCatalog(repairKnownUnreachableCatalogFeeds(validated));
       return { updated: true, usedFallback: false };
     } catch {
       const existing = await this.readStoredCatalog();
-      if (!existing) {
+      if (existing) {
+        await this.persistRepairIfNeeded(existing);
+      } else {
         await this.saveCatalog(getBundledDefaultCatalog());
       }
       return { updated: false, usedFallback: true };
     }
+  }
+
+  private async persistRepairIfNeeded(
+    catalog: RemoteCatalog
+  ): Promise<RemoteCatalog> {
+    const repaired = repairKnownUnreachableCatalogFeeds(catalog);
+    if (repaired !== catalog) {
+      await this.saveCatalog(repaired);
+    }
+    return repaired;
   }
 
   /**

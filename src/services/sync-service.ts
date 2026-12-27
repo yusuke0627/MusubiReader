@@ -43,6 +43,7 @@ export interface SyncServiceDeps {
 export interface SyncAllFeedsResult {
   fetchedFeeds: number;
   failedFeeds: number;
+  failedFeedNames?: string[];
   newArticles: number;
   newKeywordMatches: Article[];
 }
@@ -531,6 +532,7 @@ export async function syncAllFeeds(
 
   let fetchedFeeds = 0;
   let failedFeeds = 0;
+  const failedFeedNames: string[] = [];
   const dedupedById = new Map<string, Article>();
 
   for (const outcome of outcomes) {
@@ -539,6 +541,7 @@ export async function syncAllFeeds(
     }
     if (!outcome.ok) {
       failedFeeds += 1;
+      failedFeedNames.push(outcome.feed.name);
       continue;
     }
     fetchedFeeds += 1;
@@ -579,6 +582,7 @@ export async function syncAllFeeds(
     return {
       fetchedFeeds,
       failedFeeds,
+      failedFeedNames,
       newArticles: 0,
       newKeywordMatches: [],
     };
@@ -624,6 +628,7 @@ export async function syncAllFeeds(
   return {
     fetchedFeeds,
     failedFeeds,
+    failedFeedNames,
     newArticles: newlyInserted.length,
     newKeywordMatches,
   };

@@ -1021,7 +1021,6 @@ export default function HomeScreen() {
           ]}
         >
           <Text
-            numberOfLines={2}
             style={[styles.progressBannerText, { color: colors.danger }]}
           >
             {lastSyncError ?? lastPrefetchError}

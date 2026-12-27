@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "updatedAt": "2026-11-26T04:35:00Z",
+  "updatedAt": "2026-12-27T23:30:00Z",
   "packs": [
     {
       "packId": "musubi-official",
@@ -28,7 +28,7 @@
           "packId": "matome-5ch",
           "siteId": "it-sokuhou",
           "name": "IT速報",
-          "rssUrl": "https://blog.livedoor.jp/itsoku/index.rdf",
+          "rssUrl": "https://itsoku.org/index.rdf",
           "category": "IT・ガジェット",
           "deprecated": false
         },
@@ -45,14 +45,6 @@
           "siteId": "alfalfa",
           "name": "アルファルファモザイク",
           "rssUrl": "https://alfalfalfa.com/index.rdf",
-          "category": "ニュース・雑談",
-          "deprecated": false
-        },
-        {
-          "packId": "matome-5ch",
-          "siteId": "himasoku",
-          "name": "暇人＼(^o^)／速報",
-          "rssUrl": "https://himasoku.com/index.rdf",
           "category": "ニュース・雑談",
           "deprecated": false
         },
@@ -98,17 +90,9 @@
         },
         {
           "packId": "matome-5ch",
-          "siteId": "kinisoku",
-          "name": "キニ速",
-          "rssUrl": "https://blog.livedoor.jp/kinisoku/index.rdf",
-          "category": "ライフスタイル",
-          "deprecated": false
-        },
-        {
-          "packId": "matome-5ch",
           "siteId": "nwknews",
           "name": "哲学ニュースnwk",
-          "rssUrl": "https://blog.livedoor.jp/nwknews/index.rdf",
+          "rssUrl": "https://nwknews.jp/index.rdf",
           "category": "教養・雑学",
           "deprecated": false
         }
